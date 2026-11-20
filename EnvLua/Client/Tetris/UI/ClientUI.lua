@@ -189,6 +189,22 @@ function ClientUI:WidgetOpacity(id, v)
     end)
 end
 
+-- [双人兜底 2026-11-20] 强制显示按钮：三种显隐 API 全写 + 数字 ID/UUID 双写。
+-- 覆盖「编辑器默认 hidden」「引擎出生重置 visible」「单个 SetWidget* API 在某控件失效」等任一情况：
+-- SetWidgetVisible 管整体可见性、SetWidgetImageOpacity 管图片内容、SetWidgetOpacity 管整体透明度，
+-- 三者都写一遍，哪个生效算哪个；writeWidget 内部已做数字 ID + 反查 UUID 双写。
+function ClientUI:ForceShowButton(id)
+    if not id then return false end
+    writeWidget(id, function(target) CustomUIAPI.SetWidgetVisible(self.ps, target, true) end)
+    writeWidget(id, function(target) CustomUIAPI.SetWidgetImageOpacity(self.ps, target, 1.0) end)
+    writeWidget(id, function(target) CustomUIAPI.SetWidgetOpacity(self.ps, target, 1.0) end)
+    -- [止损 2026-11-20] 移除 SetWidgetInteraction：self.ps 若为 nil/错误玩家会把交互态写到错误对象，
+    -- 导致本地按钮失去点击能力。按钮交互由编辑器默认态管理，显示逻辑不碰它。
+    print("[ClientUI][TRACE] ForceShowButton id=" .. tostring(id) ..
+        "(" .. tostring(traceName(id)) .. ") ps=" .. tostring(self.ps))
+    return true
+end
+
 function ClientUI:FontSize(id, size)
     if not id then return end
     writeWidget(id, function(target)

@@ -117,7 +117,9 @@ end
 -- ============ BigFrame3D 灌 Hold/Next 图（服务端） ============
 -- 旧 TetrisRenderer:SetFrontWidgetHoldNext 的服务端移植版。数据在客户端（玩法在客户端跑），
 -- 由 GameState 的 P7_ReportBigFrame RPC 收到后调用本函数。按 pawn 定位 UMG 子控件，注入 PieceImages + PieceTint。
-local function findFrontWidgetImageChild(host, actor, childNames)
+-- [双人修复 2026-11-20] cacheKey 必须含 boardIndex：旧版实例级 self._frontChildCache 每盘一份天然隔离，
+-- c015512 移植到单例 host 后两盘共用缓存，若 key 不含盘则 bigframe_2 命中 bigframe_1 的控件引用 → 一方不更新。
+local function findFrontWidgetImageChild(host, actor, childNames, boardIndex)
     if type(childNames) == "string" then childNames = { childNames } end
     local wc = nil
     pcall(function() wc = actor:GetComponentByClass("WidgetComponent") end)
@@ -135,7 +137,7 @@ local function findFrontWidgetImageChild(host, actor, childNames)
     if not plist or type(plist.Num) ~= "function" or plist:Num() <= 0 then return nil end
     local cfg = Config.BigFrame3D or {}
     local cname = cfg.FrontContainerName
-    local cacheKey = table.concat(childNames, "|") .. "|" .. tostring(cname)
+    local cacheKey = tostring(boardIndex) .. "|" .. table.concat(childNames, "|") .. "|" .. tostring(cname)
     host._frontChildCache = host._frontChildCache or {}
     local bucket = host._frontChildCache[cacheKey]
     local n = plist:Num()
@@ -203,7 +205,7 @@ function TetrisScene3DUIServer.SetBigFrameHoldNext(host, boardIndex, holdType, n
         return type(Config.IsItemType) == "function" and Config.IsItemType(t)
     end
     local function setImg(childNames, t, lastByIndex)
-        local items = findFrontWidgetImageChild(host, actor, childNames)
+        local items = findFrontWidgetImageChild(host, actor, childNames, boardIndex)
         if not items or #items == 0 then
             -- 控件还没加载好（3D 挂件 UMG 异步加载，参考背景挂件需十几次重试）：返回 false 触发上层重试
             print("[BigFrame3D][Server] 控件未就绪 bigframe_" .. tostring(boardIndex) ..
@@ -254,7 +256,7 @@ function TetrisScene3DUIServer.SetBigFrameHoldNext(host, boardIndex, holdType, n
     end
 
     -- backlight 显隐（攻势高亮，ui 下与 front 同级）
-    local blItems = findFrontWidgetImageChild(host, actor, cfg.BacklightChildName or { "backlight" })
+    local blItems = findFrontWidgetImageChild(host, actor, cfg.BacklightChildName or { "backlight" }, boardIndex)
     if blItems then
         local v = (backlight == true)
         host._bfBacklightShown = host._bfBacklightShown or {}

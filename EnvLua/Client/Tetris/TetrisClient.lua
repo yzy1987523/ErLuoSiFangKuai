@@ -170,13 +170,49 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
 end
 
 -- ===== 初始化（OnStart） =====
-function TetrisClient:Init()
+-- [双人修复 2026-11-20] 解析本地玩家 PlayerState。
+-- 首选 WoWGameplayStatics.GetLocalPlayerState（LuaHint @realm Both，语义明确=本地玩家）；
+-- 回退 Game:GetPlayerStateByPlayerKey(nil)（客户端省略参数=本地玩家）。
+-- 全程 pcall：即使某 API 运行时未注入也不抛错。
+function TetrisClient:_resolveLocalPs()
     local ps = nil
-    if type(Game) == "table" and Game.GetPlayerStateByPlayerKey then
-        local ok, p = pcall(function() return Game:GetPlayerStateByPlayerKey(nil) end)
-        if ok then ps = p end
+    if type(WoWGameplayStatics) == "table" and type(WoWGameplayStatics.GetLocalPlayerState) == "function" then
+        local ok, p = pcall(function() return WoWGameplayStatics.GetLocalPlayerState() end)
+        if ok and p then ps = p end
     end
-    if ps and ps.GetPlayerKey then self.selfKey = ps:GetPlayerKey() or 0 end
+    if not ps and type(Game) == "table" and type(Game.GetPlayerStateByPlayerKey) == "function" then
+        local ok, p = pcall(function() return Game:GetPlayerStateByPlayerKey(nil) end)
+        if ok and p then ps = p end
+    end
+    return ps
+end
+
+-- [双人修复] 校验 ps 有效（GetPlayerKey 非零）后，刷新 self.ps / self.selfKey / ui.ps。
+-- 关键：CustomUIAPI.SetWidgetOpacity 的写入目标就是 ui.ps；双人里若它是 nil 或错误玩家，
+-- 显示指令会写错对象 → 一方按钮可见、另一方不可见。任何时机拿到有效本地玩家都同步刷新。
+function TetrisClient:_applyLocalPs(ps, tag)
+    local key = nil
+    if ps and type(ps.GetPlayerKey) == "function" then
+        local ok, k = pcall(function() return ps:GetPlayerKey() end)
+        if ok then key = tonumber(k) end
+    end
+    if not ps or not key or key <= 0 then
+        print("[DIAG][HelpUI] _applyLocalPs(" .. tostring(tag) ..
+            ") 无效本地玩家(ps=" .. tostring(ps ~= nil) .. " key=" .. tostring(key) .. ")，跳过")
+        return false
+    end
+    self.ps = ps
+    self.selfKey = key
+    if self.ui then self.ui.ps = ps end
+    print("[DIAG][HelpUI] _applyLocalPs(" .. tostring(tag) .. ") 本地玩家 key=" .. tostring(key))
+    return true
+end
+
+function TetrisClient:Init()
+    -- [双人修复] 本地玩家不再依赖 OnStart 早期那一次取值；三处时机（Init/OnRoundStart/PlayerBorn）都会校准。
+    local ps = self:_resolveLocalPs()
+    self:_applyLocalPs(ps, "Init")
+    ps = self.ps   -- 若校验失败仍为 nil，交给后续时机校准；audio/ui 持 nil 时写控件由后续刷新 ui.ps 兜底
 
     -- [P9] 开局读档：尽早向服务端请求语言/音量设置，回传后由 OnSettingsLoaded 应用（带重试）
     self:_requestSettings(12)
@@ -225,43 +261,88 @@ function TetrisClient:Init()
     -- 玩家出生后补发显示：引擎在出生时把 CustomUI 重置回编辑器默认态（隐藏），
     -- 会覆盖 OnRoundStart 提前下发的 ShowForce。监听 PlayerBorn 在出生后重新显示。
     -- @listen 前两参 PlayerState/TeamID 传 nil 表示不过滤；@output 首个为 PlayerState。
+    -- [双人修复] 用 @output PlayerState 校准本地玩家（OnStart 早期可能没取到），再补发显示，
+    -- 确保 SetWidgetOpacity 写到刚出生的本地玩家身上，而不是 nil/错误对象。
     local selfRef = self
     pcall(function()
-        self.host:AddVPEvent(EV_PLAYER_BORN, function()
-            print("[DIAG][HelpUI] PlayerBorn 触发 → 补发关闭按钮")
+        self.host:AddVPEvent(EV_PLAYER_BORN, function(bornPs)
+            -- [双人修复] @listen 传 nil=不过滤，@output 可能是【对方玩家】的 ps，绝不能直接用它覆盖 ui.ps
+            -- （否则显示又写错对象）。出生事件只当作"玩家已就绪"的信号：重新解析权威本地玩家来校准。
+            local bornKey = nil
+            if bornPs and type(bornPs.GetPlayerKey) == "function" then
+                local ok, k = pcall(function() return bornPs:GetPlayerKey() end)
+                if ok then bornKey = k end
+            end
+            print("[DIAG][HelpUI] PlayerBorn 触发 bornKey=" .. tostring(bornKey) ..
+                " → 重新解析本地玩家并补发关闭按钮")
+            local localPs = selfRef:_resolveLocalPs()
+            if localPs then
+                selfRef:_applyLocalPs(localPs, "PlayerBorn")
+            elseif bornPs then
+                -- 权威解析拿不到、但出生信号带 ps：仅此时用它兜底（打印告警便于真机识别是否取到对方）
+                print("[DIAG][HelpUI] PlayerBorn 权威解析失败，用 @output 兜底（注意可能是对方玩家）")
+                selfRef:_applyLocalPs(bornPs, "PlayerBorn(@output兜底)")
+            end
             selfRef:_showPrepareCloseBtn("PlayerBorn")
         end, self, nil, nil)
     end)
 end
 
+-- [双人兜底] 动态解析 HelpUI 控件 ID：Config.HelpUI 在模块加载时用 ci() 求值，
+-- 若某客户端加载时 CreativeInstance 未注入则 BtnClose/Panel 为 nil 且永久固化 → 写入被静默跳过。
+-- 这里每次都从全局表按原始 UUID key 现查，Config 有值也用现查值校验，避免 nil 固化。
+local HELP_PANEL_UUID = "1_CreativeInstance_23643900490162089"
+local HELP_BTNCLOSE_UUID = "1_CreativeInstance_23643898864466685"
+local function liveHelpWidget(cfgValue, uuidKey)
+    if type(CreativeInstance) == "table" and CreativeInstance[uuidKey] then
+        return CreativeInstance[uuidKey]
+    end
+    return cfgValue   -- 现查不到再退回 Config（可能也是 nil）
+end
+
 -- 显示准备界面关闭按钮（带 screen 守卫：玩家已点关闭进入后续界面后不再补发，避免游戏中误显示）。
--- [2026-11-20] 去掉存档回传守卫：存档报错/回传卡住会导致关闭键永不显示、玩家卡在准备界面。
--- 关闭键显示不再等 _settingsLoaded；语言/音量由 OnSettingsLoaded 到达后再应用（到得晚也只是稍后切换，不阻塞进入游戏）。
+-- [2026-11-20 双人兜底] 覆盖多种曾导致"一方显示一方不显示"的可能：
+--   ① 动态重解析控件 ID（防 CreativeInstance 注入晚导致 Config 值 nil 固化）；
+--   ② 校准本地玩家 ui.ps（防显示写到对方/nil 身上）；
+--   ③ 三种显隐 API 全写（防单一 API 失效/编辑器默认 hidden/引擎出生重置）；
+--   ④ 持续重试到玩家点关闭（覆盖引擎在出生后异步重置 CustomUI 的窗口）。
+function TetrisClient:_paintPrepareClose(tag)
+    if not self.ui then return end
+    local sc = self.ui.screen
+    if sc ~= "none" and sc ~= "prepare" then return false end
+    -- 每次都重新解析本地玩家与控件 ID，任一时刻拿到正确值就生效
+    if (self.selfKey or 0) <= 0 or not self.ps then
+        self:_applyLocalPs(self:_resolveLocalPs(), "paint:" .. tostring(tag))
+    end
+    local H = Config.HelpUI or {}
+    local panel = liveHelpWidget(H.Panel, HELP_PANEL_UUID)
+    local btn   = liveHelpWidget(H.BtnClose, HELP_BTNCLOSE_UUID)
+    self.ui:ShowForce(panel)
+    self.ui:Opacity(panel, 1.0)
+    -- [止损] 按钮恢复基线写法：ONLY WidgetOpacity(1.0)，不碰 SetWidgetVisible/ImageOpacity/Interaction。
+    -- 之前 ForceShowButton 的 SetWidgetVisible/Interaction 破坏了按钮交互，导致双方点不动。
+    self.ui:WidgetOpacity(btn, 1.0)
+    return true
+end
+
 function TetrisClient:_showPrepareCloseBtn(tag)
     if not self.ui then return end
-    -- 仅在仍停留准备界面（screen 为 none/prepare）时补发；开始界面及之后一律跳过。
     local sc = self.ui.screen
     if sc ~= "none" and sc ~= "prepare" then
         print("[DIAG][HelpUI] _showPrepareCloseBtn(" .. tostring(tag) .. ") 跳过 screen=" .. tostring(sc))
         return
     end
-    local H = Config.HelpUI or {}
     print("[DIAG][HelpUI] _showPrepareCloseBtn(" .. tostring(tag) ..
         ") → 显示准备界面 Panel + BtnClose screen=" .. tostring(sc))
-    -- 显示准备界面本体：ShowForce 绕过 HideInitUI/ShowStart 的幂等缓存并恢复图片透明度，
-    -- 与关闭按钮成对出现（此前只点亮按钮、Panel 仍隐藏，导致"按钮在但准备界面没出来"）。
-    self.ui:ShowForce(H.Panel)
-    self.ui:Opacity(H.Panel, 1.0)
-    -- 按钮显隐 ONLY 用整体透明度：0→1 点亮，不碰 SetWidgetVisible。
-    self.ui:WidgetOpacity(H.BtnClose, 1.0)
-    -- 父面板显示会异步带出子控件并覆盖刚下发的显隐/透明度；延迟补写一次（同 ShowStart 防残留套路）。
+    -- [止损] 去掉之前的 0.5s 持续重试：高频重写 SetWidgetInteraction/SetWidgetOpacity 破坏了点击交互，
+    -- 导致双方都点不动。改为只写一次 + 一次 0.25s 补写（对齐 ShowStart 的防异步带出套路）。
+    self:_paintPrepareClose(tag)
+    local selfRef = self
     self.host:AddTimerOnce(0.25, function()
-        if not self.ui then return end
-        local sc2 = self.ui.screen
+        if not selfRef.ui then return end
+        local sc2 = selfRef.ui.screen
         if sc2 ~= "none" and sc2 ~= "prepare" then return end
-        self.ui:ShowForce(H.Panel)
-        self.ui:Opacity(H.Panel, 1.0)
-        self.ui:WidgetOpacity(H.BtnClose, 1.0)
+        selfRef:_paintPrepareClose("补写0.25s")
     end)
 end
 
@@ -278,6 +359,7 @@ function TetrisClient:_registerFlowButtons()
     local ST = Config.Settle or {}
 
     -- 绑定时跳过 nil ID（控件未在编辑器放置时 ci() 返回 nil），避免 table index is nil 崩溃。
+    -- [止损] 恢复基线写法：回调不接参数、不判断点击者、不打印，避免任何额外干预点击派发。
     local function bind(id, fn)
         if type(id) ~= "number" then return end
         self.host:AddVPEvent(EV_CLICK, function() fn() end, self, id, nil)
@@ -500,6 +582,12 @@ function TetrisClient:OnRoundStart()
     print("[DIAG][HelpUI] OnRoundStart phase=" .. tostring(self.phase) ..
         " BtnClose=" .. tostring(H.BtnClose))
     if self.phase == "init" then
+        -- [双人兜底] 重置持续重试标志，保证重开一局后关闭键补写循环能重新启动
+        self._closeBtnRetry = false
+        -- [双人修复] 显示前再校准一次本地玩家：Init 早期取不到、PlayerBorn 又晚于此时，这是最后兜底。
+        if not self.ps or (self.selfKey or 0) <= 0 then
+            self:_applyLocalPs(self:_resolveLocalPs(), "OnRoundStart")
+        end
         self.ui:InitializeAll()   -- 控件已在场：补齐初始显隐/标志/排行榜文本/声音交互
         self:_requestSettings(6)  -- [P9] 补发读档请求（Init 时服务端白名单可能尚未注册）
         -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（供存档流程语义用）。

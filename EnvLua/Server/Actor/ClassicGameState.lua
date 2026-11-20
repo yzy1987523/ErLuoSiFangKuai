@@ -16,6 +16,12 @@ pcall(require, "EnvLua.Core.LuaHint.CustomSaveAPI")
 local SAVE_KEY_LANG = "Tetris.Lang"        -- 语言 1=zh / 2=en / 3=ar
 local SAVE_KEY_BGM  = "Tetris.BgmVolume"   -- BGM 音量 0~1
 local SAVE_KEY_SFX  = "Tetris.SfxVolume"   -- 音效音量 0~1
+-- [临时诊断 2026-11-20][验证后删除] 一次性清档开关：验证"账号坏存档是否导致进不去"。
+-- 用法：保持 true → push → 真机用该账号开局，看 [DIAG清档] 日志；确认能否进入后，把本开关改回 false 并删除下方清档段。
+local DIAG_CLEAR_SAVE_ONCE = true
+local _diagClearedSaveKeys = {}
+-- [临时诊断 2026-11-20][验证后删除] 跳过读档/写档开关：true=本版完全不读不写存档，读档回传默认值 2/0.6/0.6。
+local DIAG_SKIP_SAVE = true
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
 
@@ -1246,6 +1252,12 @@ end
 
 -- C→S：保存当前语言/音量到玩家存档
 function ClassicGameState:P9_SaveSettings(key, lang, bgm, sfx)
+    -- [临时诊断 2026-11-20][验证后删除] 跳过写档：直接 return，不写任何存档。
+    if DIAG_SKIP_SAVE then
+        print("[DIAG跳过写档] key=" .. tostring(key) .. " lang=" .. tostring(lang) ..
+            " bgm=" .. tostring(bgm) .. " sfx=" .. tostring(sfx) .. "（验证后进流程则删除本段）")
+        return
+    end
     if type(CustomSaveAPI) ~= "table" then return end
     local ps = findPlayerStateByKey(key)
     if not ps then return end
@@ -1264,6 +1276,26 @@ function ClassicGameState:P9_RequestSettings(key)
     if type(CustomSaveAPI) ~= "table" then return end
     local ps = findPlayerStateByKey(key)
     if not ps then return end
+
+    -- [临时诊断 2026-11-20][验证后删除] 每个账号首次读档时清空三项存档，使后续读取得到 nil（等价新账号/首次玩）。
+    -- 目的：验证"旧账号坏存档导致进不去"。验证完连同顶部 DIAG_CLEAR_SAVE_ONCE 开关一并删除。
+    if DIAG_CLEAR_SAVE_ONCE and type(key) == "number" and not _diagClearedSaveKeys[key] then
+        _diagClearedSaveKeys[key] = true
+        local r1, r2, r3 = false, false, false
+        pcall(function() r1 = CustomSaveAPI.SetPlayerCustomSaveData(ps, SAVE_KEY_LANG, nil) end)
+        pcall(function() r2 = CustomSaveAPI.SetPlayerCustomSaveData(ps, SAVE_KEY_BGM, nil) end)
+        pcall(function() r3 = CustomSaveAPI.SetPlayerCustomSaveData(ps, SAVE_KEY_SFX, nil) end)
+        print("[DIAG清档] 账号 key=" .. tostring(key) .. " 三项存档已清空 lang=" .. tostring(r1) ..
+            " bgm=" .. tostring(r2) .. " sfx=" .. tostring(r3) .. "（一次性，验证后进流程则删除本段）")
+    end
+
+    -- [临时诊断 2026-11-20][验证后删除] 跳过读档：不读任何存档，回传默认 2/0.6/0.6、hasSave=false（等价首次玩）。
+    if DIAG_SKIP_SAVE then
+        pcall(function() self:CallClientFunctionMulticast("P9_SettingsData", key, 2, 0.6, 0.6, false) end)
+        print("[DIAG跳过读档] 回传默认 key=" .. tostring(key) .. " lang=2 bgm=0.6 sfx=0.6 hasSave=false（验证后进流程则删除本段）")
+        return
+    end
+
     -- 先留原始返回值：三个键全为 nil 即首次玩（无任何存档），hasSave 回传供客户端识别。
     local rawLang, rawBgm, rawSfx = nil, nil, nil
     pcall(function() rawLang = CustomSaveAPI.GetPlayerCustomSaveData(ps, SAVE_KEY_LANG) end)

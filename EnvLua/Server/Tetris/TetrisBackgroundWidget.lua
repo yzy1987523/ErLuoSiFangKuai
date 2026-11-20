@@ -182,21 +182,28 @@ function TetrisBackgroundWidget.SetChildImage(actor, childName, imgID)
         if okP and p then plist = p end
     end)
     if not plist or type(plist.Num) ~= "function" or plist:Num() <= 0 then return false end
-    local uw
+    -- [双人修复 2026-11-20] GetUserWidgetObject(pawn) 按玩家角色返回各自的 UMG 实例。
+    -- 旧实现命中首个 pawn 就 break，只写第一个玩家那份 UMG，第二玩家看到的是编辑器默认背景图。
+    -- 改为遍历所有 pawn 逐个写；只有至少一个 pawn 写成功才算成功（全部失败则 false 触发上层重试）。
+    local written = 0
     for i = 0, plist:Num() - 1 do
         local pawn = plist:Get(i)
         if pawn then
+            local uw
             pcall(function() uw = wc:GetUserWidgetObject(pawn) end)
             if not uw then pcall(function() uw = wc:GetWidget(pawn) end) end
-            if uw then break end
+            if uw then
+                local imgComp
+                pcall(function() imgComp = uw:GetWidgetFromName(childName) end)
+                if imgComp then
+                    local ok = pcall(function() imgComp:SetImageContent(imgID) end)
+                    if ok then written = written + 1 end
+                end
+            end
         end
     end
-    if not uw then return false end
-    local imgComp
-    pcall(function() imgComp = uw:GetWidgetFromName(childName) end)
-    if not imgComp then return false end
-    local ok = pcall(function() imgComp:SetImageContent(imgID) end)
-    return ok == true
+    if written <= 0 then return false end
+    return true
 end
 
 return TetrisBackgroundWidget
