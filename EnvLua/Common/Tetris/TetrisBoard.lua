@@ -589,6 +589,9 @@ function TetrisBoard:lockPiece()
     if self:hasFullRows() then
         self.lockPaused = true
         self.stage = "clearing"
+        -- [落地→爆炸提速] 满行已亮起、等待 doClear。通知 game 层用短定时器提前触发消行，
+        -- 不必等下一个重力周期(0.8s)。AI/服务端盘无 game 桩，pcall 下静默跳过，保持原节奏。
+        if self.game then pcall(function() self.game:OnLockPaused() end) end
         return 0
     end
 

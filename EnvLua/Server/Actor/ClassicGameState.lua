@@ -360,6 +360,20 @@ function ClassicGameState:PlayScorePopupForSeat(seat, rows, delta, combo)
         " combo=" .. tostring(combo) .. " 显示=" .. tostring(res))
 end
 
+-- [飘字修复] 客户端消行当帧直接上报行号/得分增量，服务端不再依赖影子盘重放。
+-- 影子盘不回放对手发来的垃圾/落石，落石后必然与客户端盘面发散，导致后续消行 delta=0/rows 为空而不弹飘字。
+-- 这里按上报方 playerKey 反推几何 seat（与 Auth_Piece/特效同规则），单人 key=0 走 _humanSeat 兜底。
+function ClassicGameState:P7_ScorePopup(playerKey, rows, delta, combo)
+    local key = tonumber(playerKey) or 0
+    if type(rows) ~= "table" or #rows == 0 then return end
+    local gain = tonumber(delta) or 0
+    if gain <= 0 then return end
+    local seat = self:_seatOfKey(key)
+    print("[Popup][Server/GS] 客户端上报 key=" .. tostring(key) .. " seat=" .. tostring(seat) ..
+        " rows=" .. tostring(#rows) .. " delta=" .. tostring(gain))
+    pcall(function() self:PlayScorePopupForSeat(seat, rows, gain, combo) end)
+end
+
 -- [Actor版特效辅助] 米 -> 厘米 FVector（Class API K2_TeleportTo 用厘米）
 local function fxCmVec(loc)
     return Game:ConstructFVectorByLuaTable({
@@ -619,6 +633,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P7_RequestBoardTransform") -- [P7] 请求盘面基底（出生点几何，ServerOnly 计算）
         self:RegisterServerFunction("Auth_Piece")            -- [P8] 客户端上报每块(type,rot,x,y)，服务端重放权威分数
         self:RegisterServerFunction("Auth_TopOut")           -- [P8] 客户端显式上报顶出，服务端据此权威判 over
+        self:RegisterServerFunction("P7_ScorePopup")         -- [飘字] 客户端消行当帧上报 rows/delta，服务端按 key→seat 弹飘字
         self:RegisterServerFunction("P7_ReportBigFrame")     -- [BigFrame3D] 客户端上报 hold/next/backlight，服务端灌 3D 大框
         self:RegisterServerFunction("P7_PlayerReady")        -- [P7] 双方就绪：客户端选完技能上报，服务端仲裁后广播 AllReady
         self:RegisterServerFunction("P5_VersusEvent")        -- [对战] 技能/垃圾/减益跨端事件中转
@@ -1093,7 +1108,6 @@ function ClassicGameState:Auth_Piece(playerKey, seq, pieceType, rot, x, y)
         local guard = 0
         while guard < 8 and (b.lockPaused or b.clearing) do
             guard = guard + 1
-            local scoreBefore = b.score or 0
             -- [爆破行预检] doClear 前满行仍在网格里，先查出含爆破块的行号；清行后就查不到了。
             local blastRows = nil
             if b.lockPaused then
@@ -1126,11 +1140,8 @@ function ClassicGameState:Auth_Piece(playerKey, seq, pieceType, rot, x, y)
                         pcall(function() self:PlayBlastFxForSeat(mySeat, blastFx) end)
                     end
                 end
-                -- [飘字] 3D Actor 弹 +XX / 连击评价（delta=本次消行得分增量）
-                local delta = (b.score or 0) - scoreBefore
-                pcall(function()
-                    self:PlayScorePopupForSeat(mySeat, rows, delta, b.combo or 0)
-                end)
+                -- [飘字] 已改为客户端消行当帧走 P7_ScorePopup 上报；影子盘不回放垃圾/落石，
+                -- 这里再弹会与客户端盘面发散（落石后 delta=0/rows 为空），故不再从 Auth_Piece 触发。
             end
             if b.clearing then
                 pcall(function() b:applyClearCollapse() end)

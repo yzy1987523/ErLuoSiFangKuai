@@ -155,7 +155,7 @@ local function createEntry(loc, rot)
     end
     pool.built = pool.built + 1
     print(string.format("[Tetris][ScorePopup] 新建 Actor (累计 %d)", pool.built))
-    local e = { actor = obj }
+    local e = { actor = obj, visible = false }
     -- 初始化：先隐藏，再把 score 文本置空，去掉编辑器里预置的默认文字。
     -- 异步 spawn 时这条清空可能未生效，显示前 place() 还会再写一次正确值。
     hideActor(obj)
@@ -167,9 +167,14 @@ end
 -- 必须遍历所有 pawn，否则第 2 名玩家看到的是编辑器默认文本。
 -- 子控件无 InstanceUUID，不能用 CustomUIAPI.SetTextContent(uuid, ...)，须直接对控件对象写。
 -- color 非 nil 时对每个玩家实例调 SetTextColor({X=R,Y=G,Z=B})，用于连击评价文字。
+-- force=true 时绕过缓存强制重写（超时兜底用）；缓存同时校验颜色，避免只换文字颜色时被短路。
 -- 返回是否对【所有】玩家的 UMG 都写入成功；未成功时调用方需继续补写。
-writeText = function(e, text, color)
+writeText = function(e, text, color, force)
     local actor = e.actor
+    local colorKey = "nil"
+    if color then
+        colorKey = tostring(color.X) .. "," .. tostring(color.Y) .. "," .. tostring(color.Z)
+    end
     local childName = cfg().ChildName or "score"
     local wc
     pcall(function()
@@ -191,9 +196,11 @@ writeText = function(e, text, color)
     if not plist or type(plist.Num) ~= "function" then return false end
     local n = plist:Num()
     if n <= 0 then return false end
-    -- 缓存按「已写入的文本 + pawn 数量」判定：内容变了必须重写。
-    -- 只看 pawn 数会让初始化/回收写入的空文本短路掉本次的正确分数。
-    if e.appliedText == text and e.textPawnN == n then return true end
+    -- 缓存按「已写入的文本 + 颜色 + pawn 数量」判定：内容/颜色变了必须重写。
+    -- 只看文本和 pawn 数会让换色的评价文字（或回收时的空文本）短路掉本次正确写入。
+    if not force and e.appliedText == text and e.appliedColorKey == colorKey and e.textPawnN == n then
+        return true
+    end
     local written = 0
     for i = 0, n - 1 do
         local pawn = plist:Get(i)
@@ -221,6 +228,7 @@ writeText = function(e, text, color)
     end
     if written >= n then
         e.appliedText = text
+        e.appliedColorKey = colorKey
         e.textPawnN = n
         return true
     end
@@ -236,20 +244,22 @@ end
 -- 避免上一局的评价颜色残留到下一次的分数数字上。
 -- 清空未确认时清掉 appliedText，保证下次显示一定会重新写入正确分数。
 clearText = function(e)
-    if not writeText(e, "", cfg().DefaultColor) then
+    if not writeText(e, "", cfg().DefaultColor, true) then
         e.appliedText = nil
+        e.appliedColorKey = nil
         e.textPawnN = nil
     end
 end
 
 -- 每帧补摆：CreateActor 异步，首次位置/显隐可能被静默丢弃（项目既有坑）。
--- 【防闪字】先把文本写进所有玩家的 UMG，再决定显隐：文本尚未写成功时保持隐藏，
--- 避免先露出编辑器默认值或上一次的 +XX；UMG 长时间不就绪时由 Show 置 textForced 强制显示。
+-- 【防闪字】顺序固定为：先写文本 → 再设尺寸/位置 → 最后才决定显隐。
+-- 文本没写进全部玩家 UMG 前绝不显示（不再"超时先显示空/旧字后补写"）；
+-- 已经显示后即使某次补写失败也不隐藏，交给后续 tick 重试，避免闪断。
 -- K2_TeleportTo 的两个参数都不能为 nil，故 rot 为空时只切显隐。
 local function place(e)
     local ok = writeText(e, e.text or "", e.color)
-    -- 尺寸先于显隐设置：CreateActor 的 Scale 只在创建时生效，池条目复用必须每次重设；
-    -- 与位置一样，异步 spawn 会丢弃首次设置，故随 tick 持续补设。SetActorScale3D 收 FVector 倍数，无单位。
+    -- 尺寸/位置先于显隐：CreateActor 的 Scale 只在创建时生效，池条目复用必须每次重设；
+    -- 异步 spawn 会丢弃首次设置，故随 tick 持续补设。SetActorScale3D 收 FVector 倍数，无单位。
     if e.scale then
         local okS = pcall(function()
             e.actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({
@@ -261,13 +271,16 @@ local function place(e)
             print("[Tetris][ScorePopup][WARN] SetActorScale3D 不可用，尺寸保持创建时的基准值")
         end
     end
-    if ok or e.textForced then
-        showActor(e.actor)
-    else
-        hideActor(e.actor)
-    end
     if e.loc and e.rot then
         pcall(function() e.actor:K2_TeleportTo(cmVec(e.loc), e.rot) end)
+    end
+    if ok then
+        if not e.visible then
+            showActor(e.actor)
+            e.visible = true
+        end
+    elseif not e.visible then
+        hideActor(e.actor)
     end
 end
 
@@ -278,12 +291,12 @@ local function release(e)
         if pool.busy[i] == e then table.remove(pool.busy, i) end
     end
     hideActor(e.actor)
+    e.visible = false
     -- 回收：清空本次分数，避免下次复用时先闪出上一次的 +XX
     e.textWarned = false
     clearText(e)
     e.text = nil
     e.color = nil
-    e.textForced = false
     pool.free[#pool.free + 1] = e
 end
 
@@ -310,6 +323,7 @@ function TetrisScorePopup.Prewarm(renderer)
         local e = createEntry(loc, rot)
         if not e then break end
         hideActor(e.actor)
+        e.visible = false
         pool.free[#pool.free + 1] = e
     end
 end
@@ -324,14 +338,15 @@ function TetrisScorePopup.Reset()
             e.token = nil
             e.text = nil
             e.color = nil
-            e.textForced = false
             hideActor(e.actor)
+            e.visible = false
             pool.free[#pool.free + 1] = e
         end
     end
     -- 初始化：所有条目（含原本就空闲的）保持隐藏并把文本一律置空，杜绝跨局残留的旧分数。
     for _, e in ipairs(pool.free) do
         hideActor(e.actor)
+        e.visible = false
         e.textWarned = false
         clearText(e)
     end
@@ -344,18 +359,18 @@ local function showOne(owner, loc, rot, text, color, scale, duration, gen)
     local e = acquire(loc, rot)
     if not e then return false end
     e.loc, e.rot, e.text, e.color, e.scale = loc, rot, text, color, scale
-    e.textForced = false
     e.textWarned = false
-    -- 条目在创建 / 回收时已置空；这里先写正确文本再决定显隐，避免闪字
+    -- 条目在创建 / 回收时已置空；place 内部严格「文本写成功才显示」
     place(e)
 
     local token = e.token
     local interval = (type(c.TickInterval) == "number" and c.TickInterval > 0) and c.TickInterval or 0.05
-    -- UMG 长时间不就绪时的兜底：强制显示，并继续在 tick 里补写正确文本
+    -- UMG 长时间不就绪时的兜底：强制重写一次（绕过缓存），成功才显示。
+    -- 绝不再"超时先显示空/旧文字然后补写"，那正是玩家看到的"文字显示后才变化"。
     local readyTimeout = (type(c.TextReadyTimeout) == "number") and c.TextReadyTimeout or 0.4
     owner:AddTimerOnce(readyTimeout, function()
         if gen ~= pool.generation or e.token ~= token then return end
-        e.textForced = true
+        writeText(e, e.text or "", e.color, true)
         place(e)
     end)
     -- CreateActor 异步 spawn + 各玩家 UMG 延迟就绪：显示窗口内持续补摆 / 补写

@@ -54,6 +54,7 @@ function ClientGame:new(board, deps)
     -- 状态机
     o.running = false
     o._clearBusy = false
+    o._lockFlashPending = false  -- [落地→爆炸提速] 短定时已挂起标志，防重复 doClear
     o._rockTimer = nil
     o._lastSpawnSeq = board.spawnSeq or 0
     o._lastOutgoing = 0
@@ -195,7 +196,9 @@ function ClientGame:pollVersusFeedback()
 end
 
 -- ===================== 消行结算（强时序，清单 §3） =====================
-function ClientGame:_startClearSequence(cleared, blastRows)
+-- delta = 本次 doClear 前后的分数增量，由 tick 传入；飘字改为客户端当帧上报，
+-- 不再依赖服务端影子盘重放（落石后影子盘与客户端发散会导致 delta=0/rows 空而不弹）。
+function ClientGame:_startClearSequence(cleared, blastRows, delta)
     if self._clearBusy then
         print("[ClearDbg] _startClearSequence 被_clearBusy挡住 cleared=" .. tostring(cleared))
         return
@@ -243,6 +246,27 @@ function ClientGame:_startClearSequence(cleared, blastRows)
             -- 先前特效走影子盘 RPC 往返 ~0.5s 才播 → 表现为"方块消失后 0.5s 才出特效"，现改为同帧。
             if type(self.onClearFx) == "function" then
                 self.onClearFx(rows, blastRows, (not okBlast) and nil or blastFx)
+            end
+            -- [飘字修复] 当帧把真实消行数据上报服务端弹 3D 飘字，绕开发散的影子盘。
+            -- 双端协议：P7_ScorePopup(playerKey, rows, delta, combo)，服务端按 key 反推 seat。
+            if delta and delta > 0 then
+                -- key 若为 0（开局尚未解析），上报前现取一次本地玩家，避免双人时两人都落到 humanSeat。
+                local reportKey = self.playerKey or 0
+                if reportKey == 0 then
+                    pcall(function()
+                        local ps = Game:GetPlayerStateByPlayerKey(nil)
+                        if ps and ps.GetPlayerKey then reportKey = ps:GetPlayerKey() or reportKey end
+                    end)
+                end
+                pcall(function()
+                    local gs = Game:GetGameState()
+                    if gs then
+                        gs:CallServerFunction("P7_ScorePopup", reportKey, rows,
+                            delta, self.board.combo or 0)
+                    end
+                end)
+                print("[Popup][Client] 上报消行飘字 key=" .. tostring(reportKey) ..
+                    " rows=" .. tostring(#rows) .. " delta=" .. tostring(delta))
             end
         end
     end)
@@ -427,6 +451,54 @@ function ClientGame:Stop()
     self.running = false
 end
 
+-- [消行执行] 执行满行的 doClear + 特效 + 坍塌链 + 当帧渲染，供三处共用：
+--   ① 正常重力 tick 的 lockPaused 分支；② LockFlash 短定时；③ 硬降立即执行（0 延迟）。
+-- 幂等：doClear 要求 lockPaused=true，故后到者复查 lockPaused 已清会直接返回，不会重复消行。
+function ClientGame:_flushLockPausedClear()
+    local b = self.board
+    if not b or not b.lockPaused then return false end
+    self._lockFlashPending = false  -- 无论谁先消费，都复位标志
+    -- doClear 前预检爆炸行号（清行后网格已空查不到），供本地特效按行分流。
+    local blastRows = nil
+    local okPre, fullRows = pcall(function() return b:getFullRows() end)
+    if okPre and fullRows and #fullRows > 0 then
+        local okBR, br = pcall(function() return b:getBlastRows(fullRows) end)
+        if okBR and br and #br > 0 then blastRows = br end
+    end
+    local scoreBefore = b.score or 0
+    local cleared = b:doClear()
+    local clearDelta = (b.score or 0) - scoreBefore
+    print("[ClearDbg] flush lockPaused→doClear cleared=" .. tostring(cleared) ..
+        " blastRows=" .. tostring(blastRows and #blastRows or 0))
+    if cleared > 0 then
+        for _ = 1, cleared do self:_addBar() end
+        self:_startClearSequence(cleared, blastRows, clearDelta)
+    end
+    -- doClear 已把满行从 grid 清掉，立刻刷新渲染让方块当帧消失，不等 0.8s 重力 tick
+    if self.renderer then
+        pcall(function() self.renderer:Update(self:BuildRenderState()) end)
+    end
+    return true
+end
+
+-- [落地→爆炸提速] Board 满行锁定(lockPaused)时由 game 桩的 OnLockPaused 调用，重力落定走这条。
+-- 不等 0.8s 后的下一次重力 tick，用短定时器提前触发 doClear。硬降不走这里（在 ApplyAction 里立即执行）。
+function ClientGame:_scheduleLockFlash()
+    local flash = (type(CLEAR_CFG.LockFlashDelay) == "number") and CLEAR_CFG.LockFlashDelay or 0
+    if flash <= 0 then return end  -- 旋钮 <=0：关闭提前触发，退回等重力 tick 的旧行为
+    if self._lockFlashPending then return end
+    local b = self.board
+    if not self.running or not b or not b.lockPaused then return end
+    self._lockFlashPending = true
+    local selfRef = self
+    self.scheduler.After(flash, function()
+        if not selfRef.running or not selfRef.board then return end
+        if not selfRef.board.lockPaused then return end  -- 已被硬降/tick 消费，跳过
+        print("[ClearDbg] LockFlash 提前 doClear 延迟=" .. tostring(flash) .. "s")
+        pcall(function() selfRef:_flushLockPausedClear() end)
+    end)
+end
+
 --- 每帧/每重力周期推进。返回是否发生了状态变化。
 function ClientGame:tick()
     local b = self.board
@@ -456,23 +528,8 @@ function ClientGame:tick()
         return false
     end
     if b.lockPaused then
-        -- 锁定停顿结束：doClear 前预检爆炸行号（清行后网格已空查不到），供本地特效按行分流。
-        local blastRows = nil
-        local okPre, fullRows = pcall(function() return b:getFullRows() end)
-        if okPre and fullRows and #fullRows > 0 then
-            local okBR, br = pcall(function() return b:getBlastRows(fullRows) end)
-            if okBR and br and #br > 0 then blastRows = br end
-        end
-        -- 执行消行（方块消失）+ 开特效时序（坍塌链保持 tick 主循环驱动，不在定时器里 doClear）
-        local cleared = b:doClear()
-        print("[ClearDbg] tick lockPaused→doClear cleared=" .. tostring(cleared) ..
-            " clearing=" .. tostring(b.clearing) .. " clearBusy=" .. tostring(self._clearBusy) ..
-            " blastRows=" .. tostring(blastRows and #blastRows or 0))
-        if cleared > 0 then
-            -- 消 N 行 = N 个 bar（清单 §7：消 1 行得 1 bar）
-            for _ = 1, cleared do self:_addBar() end
-            self:_startClearSequence(cleared, blastRows)
-        end
+        -- [消行执行] 走公共出口：doClear + 特效 + 当帧渲染（与硬降即时路径共用，靠 lockPaused 幂等防重复）
+        self:_flushLockPausedClear()
         return true
     end
 
@@ -506,7 +563,14 @@ function ClientGame:ApplyAction(action)
     if action.type == "move" then b:move(action.value or 0)
     elseif action.type == "rotate" then b:rotate(action.value or 1)
     elseif action.type == "softDrop" then b:softDrop()
-    elseif action.type == "hardDrop" then b:hardDrop()
+    elseif action.type == "hardDrop" then
+        b:hardDrop()
+        -- [硬降即时消行] 硬降是玩家主动操作，满行应当立即消，不等 LockFlash 短定时/0.8s 重力 tick。
+        -- hardDrop 内部 lockPiece 会触发 OnLockPaused 挂短定时，这里立即消费后，短定时复查 lockPaused 已清会跳过。
+        if b.lockPaused then
+            print("[ClearDbg] 硬降即时 doClear")
+            pcall(function() self:_flushLockPausedClear() end)
+        end
     elseif action.type == "hold" then b:hold()
     elseif action.type == "skill" then self:UseSkill(action.value) end
 end

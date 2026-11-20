@@ -270,6 +270,11 @@ function TetrisClientBattle:Start()
         OnRockfallEnd = function()
             if self.localGame then self.localGame:OnRockfallEnd() end
         end,
+        -- [落地→爆炸提速] Board 满行锁定时通知：由 ClientGame 用 LockFlashDelay 短定时器
+        -- 提前触发 doClear，不再干等 0.8s 的重力 tick。
+        OnLockPaused = function()
+            if self.localGame then self.localGame:_scheduleLockFlash() end
+        end,
     }
     self.localGame = ClientGame:new(board, {
         renderer = self.localRenderer,

@@ -22,7 +22,8 @@ TetrisConfig.Clear = {
     PreClearDelay = 0.5,
     BlastAfterFxDelay = 0.4,
     ClearDelay = 1,    -- 单位：秒。消除→下落→出块 的总窗口；必须 ≥ EffectDuration，差值 = 下落后方块展示时间（让"落下"可见）。
-    LockFlashDelay = 0,   -- 单位：秒。方块锁定后、满行被消除前的"落地停顿"：让玩家看到方块落定、满行亮起的一瞬，再触发消除。
+    LockFlashDelay = 0.15,  -- 【落地→爆炸提速旋钮】单位：秒。满行亮起后延迟多久触发爆炸(doClear)。
+    -- 与 Common 副本同步；实际由客户端 ClientGame 读取生效。0/负数=退回等重力 tick 的旧行为。
     -- 【正常消行】资源 + 尺寸 + 位置（与下方「爆炸消行」是两套独立配置，互不影响）。
     EffectPresetKey = "13_EffectPreset_3617487677",  -- 正常消行（横版、按行）特效资源 Key（AssetRef，需在 VSCode 插件注册并执行 update preset）。
     EffectRowYawAdd = 180,  -- 客户端普通消行条朝向加成（度），与 Common 同步；条朝反/看不见时改 0
@@ -348,7 +349,7 @@ TetrisConfig.ScorePopup = {
     PoolSize = 2,                         -- 初始预热 2 个；双方共用同一份池（池满仍可新建）
     Duration = 1.7,                       -- 显示时长（秒），到点归还
     TickInterval = 0.05,                 -- 异步 spawn / UMG 延迟就绪的补摆补写间隔（秒）
-    TextReadyTimeout = 0.4,              -- 文本写入全部 UMG 前的隐藏上限（秒）；超时强制显示并继续补写
+    TextReadyTimeout = 0.4,              -- 超过此时长强制重写一次文本（绕过缓存）；未写进全部 UMG 前仍不显示
     -- 位置（米）：盘心 + right*(半宽 + SideOffsetM)；竖直取被消行区域中心。
     SideOffsetM = 2.2,                   -- 超出盘面右边缘的额外距离（沿盘面 right，正=玩家右手侧）
     DistanceFrontM = 0.51,               -- 沿 boardForward 的前置距离，与 ClearRowWidget 一致，避免被方块挡住
@@ -366,7 +367,7 @@ TetrisConfig.ScorePopup = {
     RatingEnabled = true,
     RatingDelay = 0.2,                    -- 分数先显示这么久，再显示评价文字（秒）
     RatingDuration = 1.7,                 -- 评价 Actor 自身显示时长（秒）；分数用上面的 Duration
-    RatingHeightOffsetM = 2.0,            -- 评价 Actor 在分数 Actor 上方的世界 +Z 偏移（米）
+    RatingHeightOffsetM = 3.0,            -- 评价 Actor 在分数 Actor 上方的世界 +Z 偏移（米）
     RatingScale = 5,                      -- 评价 Actor 缩放（分数 Actor 按分数在 5~8 间变化）
     RatingWords = { "Good", "Great", "Amazing", "Unbelievable" },  -- combo 1 / 2 / 3 / 4+ 依次
     RatingColors = {                      -- SetTextColor 的 {X=R,Y=G,Z=B}，各分量 0~1
