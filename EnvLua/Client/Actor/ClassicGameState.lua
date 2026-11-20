@@ -47,6 +47,24 @@ function ClassicGameState:P7_AllReady(gen)
     pcall(Client.Current.OnAllReady, Client.Current, gen)
 end
 
+-- ===== P7：模式信息（服务端权威单/双人）→ 转给 TetrisClient 供 UI 分流 =====
+-- 参数扁平：isVersus(1/0)、playerCount（真人数）。可能早于 TetrisClient:Init 到达，故先缓存 Pending。
+function ClassicGameState:P7_ModeInfo(isVersus, playerCount)
+    local versus = (isVersus == true or isVersus == 1)
+    print("[P7][Mode][Client/GS] 收到 isVersus=" .. tostring(versus) ..
+        " 真人数=" .. tostring(playerCount))
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC then return end
+    -- 缓存挂在 TetrisClient 模块表上（require 拿到的就是它），避免 WoWClass impl 表与类对象不是同一对象
+    if Client.Current and Client.Current.OnModeInfo then
+        pcall(Client.Current.OnModeInfo, Client.Current, versus, playerCount)
+        Client.PendingModeInfo = nil
+    else
+        Client.PendingModeInfo = { versus, playerCount }
+        print("[P7][Mode][Client/GS] TetrisClient 未创建，缓存到 Pending")
+    end
+end
+
 -- ===== P7：玩家信息（服务端分配的名字+头像序号）=====
 function ClassicGameState:P7_PlayerInfo(list)
     print("[P7][Client/GS] 玩家信息收到, 人数=" .. tostring(type(list) == "table" and #list or 0))
@@ -141,11 +159,12 @@ function ClassicGameState:P7_BoardTransform(p0, o0x, o0y, o0z, r0x, r0y, r0z,
 end
 
 -- ===== [特效客户端化] P7_ClearFx：服务端权威消行后广播，转给 Battle 本地播粒子 =====
--- 参数扁平：seat(0/1), rows, blastRows, blastCols（列号表）。基类方法按 seat 选盘 renderer。
-function ClassicGameState:P7_ClearFx(seat, rows, blastRows, blastCols)
+-- 参数扁平：fromKey, seat(0/1), rows, blastRows, blastCols（列号表）。
+-- fromKey 用于过滤自己（multicast 回传发送者）：自己盘的消行已由本地 onClearFx 当帧播，不重复。
+function ClassicGameState:P7_ClearFx(fromKey, seat, rows, blastRows, blastCols)
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
     if okBT and Battle.Current and Battle.Current.OnClearFx then
-        pcall(Battle.Current.OnClearFx, Battle.Current, seat, rows, blastRows, blastCols)
+        pcall(Battle.Current.OnClearFx, Battle.Current, fromKey, seat, rows, blastRows, blastCols)
     end
 end
 

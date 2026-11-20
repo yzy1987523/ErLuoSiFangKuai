@@ -312,5 +312,22 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 
 **补丁18b-普通消行位置锚点修复（2026-11-20，已部署待实跑）**：用户追问"可能是位置没设对吗"——日志位置对比证实高度可疑：普通行 `pos=(283,149.0,92.7)` 锚在**盘心**(Y=149，盘心=150)，爆炸条 `pos=(283,154.6,91.7)` 锚在**盘端点**(origin Y=154.6)。盘 Y 范围 145.4~154.6 宽约9.2m；条长为盘宽且轴心在端点，锚盘心会让整条偏出盘面→看不见（旧 SceneEffect 3617487677 是中心轴心才该锚盘心）。修法：`ClearFxClient.PlayRow` 普通行改为默认锚 `cellLocM(row,1)`（col=1 端点，同爆炸），新增配置 `EffectRowAnchorMode="end"`（默认）/"center"（旧回退），side 仍生效。**待实跑**：普通横条应出现在盘面内贴端点铺满；若整条偏出/方向反，先把 `EffectRowYawAdd` 180↔0 试、再把 `EffectSideOffsetM` 1→0、必要时 `EffectRowAnchorMode="center"` 回退对比。当前普通行同时改了 yaw(180) 和锚点(end) 两个变量，若实跑仍不见需按日志 pos + 画面二分定位。
 
+**补丁19-双人看不到对方消行/爆炸特效（2026-11-20，已部署待实跑）**：用户实测"双方只能看到自己的爆炸/消除，看不到对方的；垃圾特效一方能看到双方"。根因：补丁16 为修"特效晚 0.5s"把真人盘改成纯本地播 + 服务端**砍掉广播**（ClassicGameState Auth_Piece 1072-1075）——但**客户端 CreateActor 生成的 Actor 不跨端**，每个客户端只播自己盘，对方收不到 → 互相看不到。垃圾特效正常是因为它走服务端中转（真人上报 `P5_VersusEvent` fromKey=发送者 → 服务端 multicast → 接收方按 fromKey 过滤自己后播），双方各自生成一份（对照范本）。修法（照搬垃圾机制）：
+1. `BroadcastClearFx` 加 `fromKey` 首参，`P7_ClearFx(fromKey, seat, rows, blastRows, flatCols)` 广播带 playerKey。
+2. 真人盘 Auth_Piece 恢复广播：`BroadcastClearFx(key, mySeat, rows, blastRows, blastFx)`（key=上报 playerKey）。
+3. AI driver 两处 + SelfTest2P 传 `fromKey=0`（AI/测试无 playerKey，客户端不过滤，同 AI 垃圾）。
+4. 客户端 GameState `P7_ClearFx` 与 Battle `OnClearFx` 加 fromKey，`from~=0 and from==selfKey` 时过滤自己（自己盘已由本地 onClearFx 当帧播，避免重复/延迟双播）；AI=0 不过滤。
+- **效果**：本机自己盘=本地 onClearFx 当帧播（无延迟）+ 广播回传被过滤；对方盘=收到广播后用自己的 oppRenderer 替对方播一份（RPC 延迟，与垃圾一致）。单人打 AI：AI 盘广播 fromKey=0，真人客户端不过滤照常播（行为不变）。
+- **待实跑**：双人两机应能互相看到对方盘的消行/爆炸特效，且自己盘不双播。日志 `[Fx][Server/GS] 广播 P7_ClearFx fromKey=` + `[Fx][Client] P7_ClearFx 过滤自己`。若某方仍看不到对方，查该方 `[Fx][Client]` 是否被 selfKey 误过滤 + seat 映射（_fxSeatMine/_fxSeatOther）。
+- **注意**：垃圾特效"一方能看到双方、一方看不到对方"的不对称问题未在本补丁处理，疑 selfKey 异常，需日志 `上报 from=`/`收到 from=/selfKey=` 定位。
+
 **补丁15-爆炸特效播完后再等0.4s才坍塌（2026-11-19，已部署待实跑）**：用户确认爆炸横条朝向 OK 后要求"特效播放完后再延迟 0.4s 才坍塌"（⚠️ 不是延后特效起播；先试 0.8 嫌长改 0.4）。原时序：真人盘坍塌等待=ResumeDelay(0.3)+PreClearDelay(0.5)=0.8s，特效走 Auth_Piece RPC 约 0.3s 起播、持续 EffectDuration=1s→坍塌时特效还没播完；AI 盘 showRows 硬编码 6 步×0.1s=0.6s 更短。修法（只针对爆炸消行，普通消行/落石消行不变）：①两份 Config 的 `Clear` 新增 `BlastAfterFxDelay=0.4`（秒，特效【播完后】的额外等待）；②真人盘 `ClientGame._startClearSequence` 开头先 `consumeBlastFx()` 判断 `isBlastClear`，是则坍塌等待 `wait=ResumeDelay(0.3,RPC补偿)+EffectDuration(1.0,播完)+BlastAfterFxDelay(0.4)=1.7s`，否则仍 `ResumeDelay+PreClearDelay`；原 okFx 块的 `consumeBlastFx()` 移除（已提前）。③AI 盘 `TetrisAIDriver._advanceClear` 的 lockPaused 分支用预检 `blastRows` 判断，爆炸消行 `_clearWait=floor((EffectDuration+BlastAfterFxDelay)/interval+0.5)`=14 步×0.1s=1.4s（AI 特效同帧本地播无 RPC 延迟，故不加 resume），普通消行仍 6 步。落石消行(_step 244行 `_clearWait=6`)不动。**待实跑**：爆炸消行时横竖特效完整播完(1s)→停顿 0.4s→才坍塌，普通消行时长不变；日志 `[ClearDbg] _startClearSequence ... 爆炸=true 定时=1.7s`。调时长改两份 Config 的 `BlastAfterFxDelay`（播完后等待）或 `EffectDuration`（特效本身时长，全体消行共用）。
+
+## 真人对战仍弹 AI 难度面板：方案 B 修复（2026-11-20，已部署待实跑）
+
+根因：`TetrisClient:_onStartGame()` 只判断静态 `Config.AI.Enabled`（恒 true），不看本局单/双人；权威模式判定（`_setupMode` 用 seat.playerKey、服务端 `P7_PlayerReady` 用真人数）都发生在 Battle 启动之后，UI 流程分叉时拿不到。采用用户选定的方案 B（服务端下发权威模式 → 客户端缓存 → UI 分流），改 3 文件：
+1. **Server/Actor/ClassicGameState.lua**：新增 `BroadcastModeInfo()`（真人数 `GetAllPlayerStates():Num()` ≥2 → `isVersus`，S→C `P7_ModeInfo(isVersus,playerCount)`）+ 白名单 `P7_RequestModeInfo`；BeginPlay 后 0.8s 主动广播。开局早期 PlayerState 可能未生成（PlayerBorn 比 OnRoundStart 晚数秒），读到 <2 人时按 1.5/3/5s 延迟重播（客户端请求走 `skipRetry=true` 防重播堆积）。
+2. **Client/Actor/ClassicGameState.lua**：新增 `P7_ModeInfo` 接收，转 `TetrisClient.Current:OnModeInfo`；早于实例创建则存 `Client.PendingModeInfo`（缓存必须挂 TetrisClient 模块表，不能挂 GameState 的 impl 表——`WoWClass(base,nil,impl)` 返回的类与 impl 不是同一对象）。
+3. **Client/Tetris/TetrisClient.lua**：模块级 `PendingModeInfo` + 实例 `_modeInfo`；新增 `_takePendingModeInfo`/`_requestModeInfo`/`OnModeInfo`/`IsVersusMode`；Init、OnRoundStart、点开始时请求/取缓存。`_onStartGame` 改为 `(not IsVersusMode()) and Config.AI.Enabled` 才显示 AI 面板，双人直接 `ShowSkillSelect()`。`IsVersusMode` 取「本地人数≥2 或 服务端权威 true」，覆盖客户端 relevant 玩家限制与广播迟到。连带修：双人跳过难度面板后 `aiQuality` 为空，`_startBattle` BGM 固定 Normal（原会误切 Hard）。
+- **待实跑**：双人两机点开始应直达技能选择、无 AI 难度面板；单人仍显示 AI 面板。日志 `[P7][Mode][Server/GS] 广播`、`[P7][Mode][Client/GS] 收到`、`[P7][Mode][Client] 模式已缓存`；若双人仍弹面板，看真人数是否为 2、广播是否到达、是否被 Pending 缓存后未在 Init 取用。静态检查：三文件括号/块配对 delta=0，IDE 无 error（仅既有引擎全局告警）。
 

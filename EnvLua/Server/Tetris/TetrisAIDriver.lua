@@ -107,7 +107,8 @@ function TetrisAIDriver:_advanceClear(b)
                     -- [客户端化] 广播事件，各客户端本地播横条+竖版光束
                     if type(self.host.BroadcastClearFx) == "function" then
                         pcall(function()
-                            self.host:BroadcastClearFx(oppSeat, self._fxRows, blastRows, blastFx)
+                            -- fromKey=0（AI 无固定 playerKey，客户端不会把它当"自己"过滤，和 AI 垃圾一致）
+                            self.host:BroadcastClearFx(0, oppSeat, self._fxRows, blastRows, blastFx)
                         end)
                     end
                 else
@@ -267,7 +268,7 @@ function TetrisAIDriver:_step()
                     if fxClientMode then
                         -- [客户端化] 广播事件，各客户端本地播横条（落石消行不带爆破/竖版）
                         if type(self.host.BroadcastClearFx) == "function" then
-                            pcall(function() self.host:BroadcastClearFx(oppSeat, rows, nil, nil) end)
+                            pcall(function() self.host:BroadcastClearFx(0, oppSeat, rows, nil, nil) end)
                         end
                     elseif type(self.host.PlayClearFxForSeat) == "function" then
                         -- [回退] Server 模式保留老 SceneEffectAPI

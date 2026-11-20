@@ -13,6 +13,8 @@ local TetrisClient = {}
 TetrisClient.__index = TetrisClient
 -- 模块单例：客户端 GameState 收到服务端广播（双方就绪 AllReady）后据此回调当前实例
 TetrisClient.Current = nil
+-- [P7 模式分流] 早期 P7_ModeInfo 可能早于实例创建，缓存于此模块表（两端 require 拿到同一对象）
+TetrisClient.PendingModeInfo = nil
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -43,12 +45,59 @@ function TetrisClient:new(host)
     o._flowButtons = {}
     o._readyGen = 0             -- 双方就绪代号（与服务端握手，跨局递增）
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
+    o._modeInfo = nil           -- [P7] 服务端权威模式 {isVersus,playerCount}，点开始时决定是否跳过 AI 难度面板
     o._settingsLoaded = false   -- [P9] 存档是否已回传（仅存档流程语义用；关闭键显示不依赖此标志）
     o._isFirstPlay = false      -- [P9] 是否首次玩（服务端无任何存档）
     o._langSnapshot = nil       -- [P9] 打开多语言界面时的语言快照
     o._soundSnapshot = nil      -- [P9] 打开声音界面时的音量快照
     TetrisClient.Current = o
     return o
+end
+
+-- ===== [P7 模式分流] 服务端权威单/双人信息 =====
+-- 服务端开局 0.8s 会主动广播 P7_ModeInfo；若广播早于本实例创建则被 GameState 缓存为 Pending，
+-- Init 时先取缓存，再主动请求一次（覆盖丢包/晚进入），确保点「开始」前能拿到权威模式。
+function TetrisClient:_takePendingModeInfo()
+    local p = TetrisClient.PendingModeInfo
+    if p then
+        TetrisClient.PendingModeInfo = nil
+        self:OnModeInfo(p[1], p[2])
+    end
+end
+
+function TetrisClient:_requestModeInfo(tries)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then
+        if tries > 0 then self.host:AddTimerOnce(0.4, function() self:_requestModeInfo(tries - 1) end) end
+        return
+    end
+    local ok = pcall(function() gs:CallServerFunction("P7_RequestModeInfo", self.selfKey or 0) end)
+    if not ok and tries > 0 then
+        self.host:AddTimerOnce(0.4, function() self:_requestModeInfo(tries - 1) end)
+    end
+end
+
+function TetrisClient:OnModeInfo(isVersus, playerCount)
+    self._modeInfo = {
+        isVersus = (isVersus == true or isVersus == 1),
+        playerCount = tonumber(playerCount) or 0,
+    }
+    print("[P7][Mode][Client] 模式已缓存 isVersus=" .. tostring(self._modeInfo.isVersus) ..
+        " 真人数=" .. tostring(self._modeInfo.playerCount))
+end
+
+-- 是否真人对战：本地人数与服务端权威取「或」。
+-- 本地看到 2 人立即判双人（不依赖广播是否及时）；本地只看到 1 人时以服务端为准
+-- （客户端 GetAllPlayerStates 可能只返回 relevant 玩家，且服务端开局早期可能误判单人后重播纠正）。
+function TetrisClient:IsVersusMode()
+    local count = 0
+    pcall(function()
+        local arr = Game:GetAllPlayerStates()
+        if arr and arr.Num then count = arr:Num() end
+    end)
+    if count >= 2 then return true end
+    if self._modeInfo then return self._modeInfo.isVersus end
+    return false
 end
 
 -- ===== P9：设置存档（语言/音量）C→S 请求与回传应用 =====
@@ -216,6 +265,10 @@ function TetrisClient:Init()
 
     -- [P9] 开局读档：尽早向服务端请求语言/音量设置，回传后由 OnSettingsLoaded 应用（带重试）
     self:_requestSettings(12)
+
+    -- [P7 模式分流] 取早期广播缓存 + 主动请求权威单/双人（决定点「开始」时是否显示 AI 难度面板）
+    self:_takePendingModeInfo()
+    self:_requestModeInfo(12)
 
     -- 音效（真人盘才建）；传 host 供 BGM 循环定时器使用
     -- [BGM] 不在此起播：BGM 仅在 ClientUI:ShowStart() 时经 onStartScreen 回调触发
@@ -421,8 +474,10 @@ end
 -- ===== 流程状态转换 =====
 function TetrisClient:_onStartGame()
     self._allReadyHandled = false   -- 新一局：允许再次处理全员就绪广播
+    self:_requestModeInfo(4)        -- [P7] 点开始时刷新权威模式（此时玩家已生成，避免开局早期误判）
     self.ui:OnStartClicked()
-    if Config.AI and Config.AI.Enabled then
+    -- [P7 模式分流] 真人对战跳过 AI 难度面板直接进技能选择；单人才显示（Config.AI.Enabled 回归为功能总开关）
+    if (not self:IsVersusMode()) and Config.AI and Config.AI.Enabled then
         self.ui:ShowAIDifficulty()
     else
         self.ui:ShowSkillSelect()
@@ -554,8 +609,14 @@ function TetrisClient:_startBattle()
         return
     end
 
-    -- 音效：开局确认（切曲）
-    if self.audio then self.audio:SwitchBGMByDifficulty(self.aiQuality == 0.55 and "Easy" or self.aiQuality == 0.8 and "Normal" or "Hard") end
+    -- 音效：开局确认（切曲）。真人对战不经 AI 难度面板、aiQuality 为空，固定用 Normal 避免误切 Hard
+    if self.audio then
+        local bgmKey = "Normal"
+        if not self:IsVersusMode() then
+            bgmKey = self.aiQuality == 0.55 and "Easy" or self.aiQuality == 0.8 and "Normal" or "Hard"
+        end
+        self.audio:SwitchBGMByDifficulty(bgmKey)
+    end
 end
 
 function TetrisClient:_endBattle(win, score, opponentScore)
@@ -590,6 +651,7 @@ function TetrisClient:OnRoundStart()
         end
         self.ui:InitializeAll()   -- 控件已在场：补齐初始显隐/标志/排行榜文本/声音交互
         self:_requestSettings(6)  -- [P9] 补发读档请求（Init 时服务端白名单可能尚未注册）
+        self:_requestModeInfo(6)  -- [P7] 补发模式请求（服务端白名单可能晚于 Init 注册）
         -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（供存档流程语义用）。
         -- 关闭键显示已不依赖此标志（见 _showPrepareCloseBtn），故这里的补发仅作冗余保障。
         self.host:AddTimerOnce(6.0, function()

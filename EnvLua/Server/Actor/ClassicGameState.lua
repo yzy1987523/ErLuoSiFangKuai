@@ -279,12 +279,13 @@ end
 
 -- [特效客户端化 2026-11-20] 消行/爆炸特效改由各客户端本地播（CreativeGameAPI.CreateActor 粒子 Actor，
 -- 与 GarbageFxClient 同款）。服务端只做权威判定 + 广播事件；SceneEffectAPI 是 ServerOnly 故不再用于表现。
--- 专用广播 P7_ClearFx(seat, rows, blastRows, blastFx)——4 个扁平参数，避免嵌套 table 跨端风险。
+-- 专用广播 P7_ClearFx(fromKey, seat, rows, blastRows, blastFx)——扁平参数，避免嵌套 table 跨端风险。
+-- @param fromKey number 消行玩家的 playerKey（AI=0）；客户端据此过滤"自己盘"避免与本地 onClearFx 重复播
 -- @param seat number 几何槽位 0/1（调用方传运行时 _humanSeat/_oppSeat，不写死）
 -- @param rows table 被消行号
 -- @param blastRows table|nil 含爆破块的行号
 -- @param blastFx table|nil 竖版光束列数据（扁平列号表，见下方说明）
-function ClassicGameState:BroadcastClearFx(seat, rows, blastRows, blastFx)
+function ClassicGameState:BroadcastClearFx(fromKey, seat, rows, blastRows, blastFx)
     local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
     if okCfg and type(C) == "table" and C.Clear and C.Clear.FxSpawnSide == "Server" then
         -- 回退开关：Server 模式走老 SceneEffectAPI，这里不广播
@@ -304,9 +305,10 @@ function ClassicGameState:BroadcastClearFx(seat, rows, blastRows, blastFx)
         end
     end
     pcall(function()
-        self:CallClientFunctionMulticast("P7_ClearFx", seat, rows, blastRows, flatCols)
+        self:CallClientFunctionMulticast("P7_ClearFx", fromKey or 0, seat, rows, blastRows, flatCols)
     end)
-    print("[Fx][Server/GS] 广播 P7_ClearFx seat=" .. tostring(seat) ..
+    print("[Fx][Server/GS] 广播 P7_ClearFx fromKey=" .. tostring(fromKey) ..
+        " seat=" .. tostring(seat) ..
         " rows=" .. tostring(rows and #rows or 0) ..
         " blastRows=" .. tostring(blastRows and #blastRows or 0) ..
         " blastCols=" .. tostring(flatCols and #flatCols or 0))
@@ -622,13 +624,20 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P5_VersusEvent")        -- [对战] 技能/垃圾/减益跨端事件中转
         self:RegisterServerFunction("P9_SaveSettings")       -- [P9] 保存语言/音量到存档
         self:RegisterServerFunction("P9_RequestSettings")    -- [P9] 开局读取语言/音量存档
+        self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
     end)
     print("[P0][Server/GS] RegisterServerFunction = " .. tostring(okReg) .. " " .. tostring(errReg))
 
     -- 2) 正确版远景背景挂件：加载期（BeginPlay）即基于出生点装置生成（与 TetrisMatch:Init 同流程）。
     self:_initBackgroundWidgets()
 
-    -- 3) 延迟下发盘面基底（客户端据此建双盘；装置晚注入时内部重试）。
+    -- 3) [P7 模式分流] 尽早广播单人/双人：只依赖真人数，不等出生点几何。
+    -- 客户端点「开始」时据此决定是否显示 AI 难度面板；晚进入/丢包由客户端 P7_RequestModeInfo 兜底。
+    self:AddTimerOnce(0.8, function()
+        self:BroadcastModeInfo()
+    end)
+
+    -- 4) 延迟下发盘面基底（客户端据此建双盘；装置晚注入时内部重试）。
     -- 【时序修正】此处不再自动 StartAI：旧版开局 2s 就无条件拉起 AI，玩家还在开始界面未进战斗，
     -- AI 独自跑完整局并触发消行特效/快照刷屏。AI 现在只由客户端真正进入 Battle 后
     -- 经 P5_RequestAI 触发（单人分支，见 TetrisClientBattle:Start），未进战斗则 AI 不启动。
@@ -887,6 +896,42 @@ function ClassicGameState:_ensureBackgroundWidgets(tries)
     self:_ensureBackgroundWidgetsFallback()
 end
 
+-- ===== [P7] 模式信息广播（单人/双人）=====
+-- 与盘面基底解耦：只依赖当前真人数（Game:GetAllPlayerStates() 返回 LuaArray，:Num() 取长度、0 基）。
+-- 客户端点「开始」时据此分流：真人对战跳过 AI 难度面板直接进技能选择，单人才显示 AI 难度。
+-- 广播时机：BeginPlay 后 0.8s 一次 + 玩家晚生成时延迟重播 + 客户端主动请求时重发。
+-- 【关键】开局早期 PlayerState 可能尚未生成（PlayerBorn 比 OnRoundStart 晚数秒），
+-- 此时读到 0/1 人不能定死单人，须延迟重播直到真人数>=2 或重试用尽。
+local MODE_RETRY_DELAYS = { 1.5, 3.0, 5.0 }
+function ClassicGameState:BroadcastModeInfo(skipRetry)
+    local playerCount = 0
+    pcall(function()
+        local ps = Game:GetAllPlayerStates()
+        if ps and ps.Num then playerCount = ps:Num() end
+    end)
+    local isVersus = playerCount >= 2
+    self._modeInfo = { isVersus = isVersus, playerCount = playerCount }
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P7_ModeInfo", isVersus and 1 or 0, playerCount)
+    end)
+    print("[P7][Mode][Server/GS] 广播 isVersus=" .. tostring(isVersus) ..
+        " 真人数=" .. tostring(playerCount) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+    if not skipRetry and playerCount < 2 then
+        self._modeRetry = (self._modeRetry or 0) + 1
+        if self._modeRetry <= #MODE_RETRY_DELAYS then
+            local d = MODE_RETRY_DELAYS[self._modeRetry]
+            self:AddTimerOnce(d, function() self:BroadcastModeInfo() end)
+            print("[P7][Mode][Server/GS] 真人数<2，安排 " .. tostring(d) .. "s 后重播 (" ..
+                tostring(self._modeRetry) .. "/" .. tostring(#MODE_RETRY_DELAYS) .. ")")
+        end
+    end
+end
+
+-- [P7] 客户端兜底请求（开局广播丢包/晚进入时重发当前权威模式；skipRetry 避免请求风暴导致重播堆积）
+function ClassicGameState:P7_RequestModeInfo()
+    self:BroadcastModeInfo(true)
+end
+
 -- [P7] 客户端兜底请求（开局广播丢包/晚到时重发缓存）
 function ClassicGameState:P7_RequestBoardTransform()
     self:BroadcastBoardTransform()
@@ -971,7 +1016,7 @@ function ClassicGameState:_selfTestSecondSeat()
             " hold=1 next=2（看第二方盘旁是否显示 hold/next 图）")
         pcall(function() self:PlayScorePopupForSeat(oppSeat, { 5, 6 }, 300, 2) end)
         print("[SelfTest2P] 已在 seat" .. tostring(oppSeat) .. " 弹飘字 +300（看第二方盘旁是否显示）")
-        pcall(function() self:BroadcastClearFx(oppSeat, { 5, 6 }, nil, nil) end)
+        pcall(function() self:BroadcastClearFx(0, oppSeat, { 5, 6 }, nil, nil) end)
         print("[SelfTest2P] 已广播 seat" .. tostring(oppSeat) .. " 消行特效（看第二方盘是否亮）")
         print("[SelfTest2P] 背景 index=2 是否已生成见上方 [BGWidget] / [Tetris][BGWidget] 日志")
     end)
@@ -1070,9 +1115,10 @@ function ClassicGameState:Auth_Piece(playerKey, seq, pieceType, rot, x, y)
                 local fxClientMode = not (okCfg2 and type(C2) == "table" and C2.Clear
                     and C2.Clear.FxSpawnSide == "Server")
                 if fxClientMode then
-                    -- [特效客户端化·2026-11-20] 真人盘已由客户端在 doClear 当帧本地播（onClearFx），
-                    -- 这里【不再广播】，否则 RPC 往返 ~0.5s 后又播一份 → "方块消失 0.5s 后才出特效"且双份。
-                    -- 仅 AI 盘（TetrisAIDriver）仍走 BroadcastClearFx，因 AI 数据只在服务端。
+                    -- [特效客户端化·2026-11-20] 恢复广播：自己盘由本地 onClearFx 当帧播（快、无延迟），
+                    -- 同时广播给【对方客户端】让它替我这份播一次（客户端 Actor 不跨端，对方看不到我方本地生成）。
+                    -- 广播带 fromKey=key，接收方按 fromKey==selfKey 过滤自己 → 自己不重复播。
+                    pcall(function() self:BroadcastClearFx(key, mySeat, rows, blastRows, blastFx) end)
                 else
                     -- [回退] Server 模式保留老 SceneEffectAPI
                     pcall(function() self:PlayClearFxForSeat(mySeat, rows, blastRows) end)

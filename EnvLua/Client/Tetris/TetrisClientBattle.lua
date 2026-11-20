@@ -134,8 +134,15 @@ function TetrisClientBattle:OnVersusEvent(kind, n, fromKey, payload)
 end
 
 -- [特效客户端化 2026-11-20] 服务端权威消行后经 P7_ClearFx 广播到此：按 seat 选盘 renderer，本地播粒子。
--- 四个参数扁平跨端：seat(0/1)、rows(行号表)、blastRows(爆炸行号表)、blastCols(爆炸竖版列号表)。
-function TetrisClientBattle:OnClearFx(seat, rows, blastRows, blastCols)
+-- 参数：fromKey(消行玩家key，AI=0)、seat(0/1)、rows、blastRows、blastCols。
+-- [双人] 自己盘的消行已由本地 onClearFx 当帧播， multicast 回传的这份要过滤，避免重复/延迟双播。
+-- AI(fromKey=0) 不过滤（同垃圾特效规则）。
+function TetrisClientBattle:OnClearFx(fromKey, seat, rows, blastRows, blastCols)
+    local from = tonumber(fromKey) or 0
+    if from ~= 0 and from == self.selfKey then
+        print("[Fx][Client] P7_ClearFx 过滤自己 from=" .. tostring(from) .. " selfKey=" .. tostring(self.selfKey))
+        return
+    end
     local fxSeat = tonumber(seat)
     local rend = (fxSeat == self._fxSeatMine) and self.localRenderer
         or ((fxSeat == self._fxSeatOther) and self.oppRenderer or nil)
