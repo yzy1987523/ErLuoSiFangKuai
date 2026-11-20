@@ -19,6 +19,12 @@ local SAVE_KEY_SFX  = "Tetris.SfxVolume"   -- 音效音量 0~1
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
 
+-- [自测钩子] 单开验证「第二方 3D Actor」链路：false=关闭（正式）。
+-- 用法：改 true → wow-sync.ps1 -Action push → 真机单开进对局，看 [SelfTest2P] 日志 + 第二方盘旁的 hold/next/+XX/特效。
+-- ⚠ 双人真机务必保持 false；验证完改回 false 并重新 push。假玩家 key 用负数段避免与真实 key 冲突。
+local SELF_TEST_2P = false
+local SELF_TEST_FAKE_KEY = -99999
+
 -- 排行榜类型：CustomRank[RankType]，未注入时回退数字（与 TetrisMatch:LeaderboardRankType 一致）
 local function rankType(Config)
     local name = (Config.Leaderboard and Config.Leaderboard.RankType) or "Rank1"
@@ -851,6 +857,8 @@ function ClassicGameState:BroadcastBoardTransform()
     end
     -- [BigFrame3D] seat 刚确定：补灌「seat 未定时暂存」的 hold/next，消除大框初秒默认图
     self:_flushBigFramePending()
+    -- [自测钩子] 单开时模拟第二方 3D Actor（真实双人自动跳过）
+    self:_selfTestSecondSeat()
 
     local okSend, err = pcall(function()
         self:CallClientFunctionMulticast("P7_BoardTransform",
@@ -883,12 +891,15 @@ end
 function ClassicGameState:P7_ReportBigFrame(selfKey, holdType, nextType, backlight)
     local k = tonumber(selfKey) or 0
     local seat = nil
+    -- [双人修复] 确认双人 = 两个 seat 都有真人。此时 key 未匹配绝不 fallback 到 _humanSeat，
+    -- 否则第二方的 hold/next 会被灌进第一方大框（正是"一方没有"的表现）。
+    local versusKnown = self._seatKeys and self._seatKeys[0] ~= 0 and self._seatKeys[1] ~= 0
     if self._seatKeys then
-        if self._seatKeys[0] == k then seat = 0
-        elseif self._seatKeys[1] == k then seat = 1 end
+        if self._seatKeys[0] ~= 0 and self._seatKeys[0] == k then seat = 0
+        elseif self._seatKeys[1] ~= 0 and self._seatKeys[1] == k then seat = 1 end
     end
-    -- 单人兜底：selfKey 为 0/未匹配时，用缓存的真人 seat
-    if not seat and self._humanSeat ~= nil then seat = self._humanSeat end
+    -- 单人兜底：仅当「未确认双人」时 selfKey 为 0/未匹配才用缓存的真人 seat
+    if not seat and not versusKnown and self._humanSeat ~= nil then seat = self._humanSeat end
     if seat == nil then
         -- seat 尚未确定（盘面基底还没算出）：按 playerKey 暂存，seat 就绪后由 _flushBigFramePending 补灌，
         -- 避免首帧上报因 seat 未定被直接丢弃导致大框初秒是默认图。
@@ -911,11 +922,12 @@ end
 function ClassicGameState:_flushBigFramePending()
     local pending = self._bigFramePendingByKey
     if not pending or not self._seatKeys then return end
+    local versusKnown = self._seatKeys[0] ~= 0 and self._seatKeys[1] ~= 0
     for key, d in pairs(pending) do
         local seat = nil
-        if self._seatKeys[0] == key then seat = 0
-        elseif self._seatKeys[1] == key then seat = 1 end
-        if seat == nil and self._humanSeat ~= nil then seat = self._humanSeat end
+        if self._seatKeys[0] ~= 0 and self._seatKeys[0] == key then seat = 0
+        elseif self._seatKeys[1] ~= 0 and self._seatKeys[1] == key then seat = 1 end
+        if seat == nil and not versusKnown and self._humanSeat ~= nil then seat = self._humanSeat end
         if seat ~= nil then
             local boardIndex = seat + 1
             self._bigFrameData = self._bigFrameData or {}
@@ -930,26 +942,77 @@ function ClassicGameState:_flushBigFramePending()
     end
 end
 
+-- [自测钩子] 单开验证「第二方 3D Actor」链路：bigframe_2 的 hold/next、第二方盘飘字、第二方消行特效。
+-- 仅 SELF_TEST_2P=true 且检测到单开（另一 seat 无真人）时执行一次；真实双人自动跳过，绝不干扰。
+function ClassicGameState:_selfTestSecondSeat()
+    if not SELF_TEST_2P or self._selfTestDone then return end
+    if not self._seatKeys or self._humanSeat == nil then return end
+    local humanSeat = self._humanSeat
+    local oppSeat = (humanSeat == 0) and 1 or 0
+    if self._seatKeys[oppSeat] and self._seatKeys[oppSeat] ~= 0 then
+        print("[SelfTest2P] 检测到真实双人，跳过自测")
+        self._selfTestDone = true
+        return
+    end
+    self._selfTestDone = true
+    print("[SelfTest2P] 单开自测启动 humanSeat=" .. tostring(humanSeat) .. " oppSeat=" .. tostring(oppSeat) ..
+        " → 验证 bigframe_" .. tostring(oppSeat + 1) .. " / 飘字 / 特效")
+    -- 延迟 1.5s 确保大框 Actor + UMG 异步就绪（SetBigFrameHoldNext 内部另有 0.3s×12 重试）
+    self:AddTimerOnce(1.5, function()
+        local boardIndex = oppSeat + 1
+        pcall(function() TetrisScene3DUIServer.SetBigFrameHoldNext(self, boardIndex, 1, 2, false) end)
+        print("[SelfTest2P] 已灌 bigframe_" .. tostring(boardIndex) ..
+            " hold=1 next=2（看第二方盘旁是否显示 hold/next 图）")
+        pcall(function() self:PlayScorePopupForSeat(oppSeat, { 5, 6 }, 300, 2) end)
+        print("[SelfTest2P] 已在 seat" .. tostring(oppSeat) .. " 弹飘字 +300（看第二方盘旁是否显示）")
+        pcall(function() self:BroadcastClearFx(oppSeat, { 5, 6 }, nil, nil) end)
+        print("[SelfTest2P] 已广播 seat" .. tostring(oppSeat) .. " 消行特效（看第二方盘是否亮）")
+        print("[SelfTest2P] 背景 index=2 是否已生成见上方 [BGWidget] / [Tetris][BGWidget] 日志")
+    end)
+end
+
 -- ===== P8：服务端权威账本（客户端本地即时操作，随机源/每块落点由客户端上报，服务端重放得权威分数）=====
 -- 客户端每落一块上报 (seq, type, rot, x, y) = Board.lockPiece 记录的 lastLockedPiece（含重力落定与硬降的实际位置）。
 -- 影子 Board 直接把 active 设为该值再 lockPiece()，不调用 spawn()/hardDrop()，因此完全不依赖服务端随机、落点与客户端逐格一致。
 -- lockPiece 内部无消行时会自己 spawn 下一块（随机），但下一次上报会直接覆盖 active，不影响权威判定。
--- 权威 score/lines/over 存于 self._authBoard，回 ack(seq, score, lines, over) 供客户端对账。
-function ClassicGameState:Auth_Piece(seq, pieceType, rot, x, y)
+-- 【双人修复】影子盘/seq/顶出标志按 playerKey 分槽：self._auth[key]={board,seq,topOut}，
+-- 双人两个玩家各自从 seq=1 上报，不再互相去重吞块；特效/飘字按上报方实际 seat 定位。
+-- 单人（selfKey 读不到=0）走 key=0 槽，行为与旧版一致。
+function ClassicGameState:_authSlotOf(key)
+    self._auth = self._auth or {}
+    local slot = self._auth[key]
+    if not slot then
+        slot = { board = nil, seq = 0, topOut = false }
+        self._auth[key] = slot
+    end
+    return slot
+end
+
+-- 由上报 playerKey 反推该玩家所在几何 seat（0/1）：供特效/飘字定位到自己的盘。
+-- 匹配不到（如单人 key=0）时回退 _humanSeat，保证单人行为不变。
+function ClassicGameState:_seatOfKey(key)
+    if self._seatKeys then
+        if self._seatKeys[0] ~= 0 and self._seatKeys[0] == key then return 0 end
+        if self._seatKeys[1] ~= 0 and self._seatKeys[1] == key then return 1 end
+    end
+    return self._humanSeat or 0
+end
+
+function ClassicGameState:Auth_Piece(playerKey, seq, pieceType, rot, x, y)
+    local key = tonumber(playerKey) or 0
     local okB, Board = pcall(require, "EnvLua.Common.Tetris.TetrisBoard")
     if not okB or not Board then return end
     seq = tonumber(seq) or 0
-    -- [重开] 新局客户端 seq 从 1 重新开始：检测到回退即认定新局，重置权威影子盘/顶出标志，
-    -- 避免上局残留导致下局误判胜负、seq 被旧值挡住无法重放。
-    if seq < (self._authSeq or 0) then
-        print("[Auth][Server/GS] 检测到新局(seq=" .. tostring(seq) .. "<" .. tostring(self._authSeq) ..
-            ")，重置权威盘与顶出标志")
-        self._authBoard = nil
-        self._authTopOutReported = false
-        self._authSeq = 0
+    local slot = self:_authSlotOf(key)
+    -- [重开] 新局客户端 seq 从 1 重新开始：检测到回退即认定新局，重置该玩家权威影子盘/顶出标志。
+    if seq < (slot.seq or 0) then
+        print("[Auth][Server/GS] 检测到新局 key=" .. tostring(key) .. "(seq=" .. tostring(seq) ..
+            "<" .. tostring(slot.seq) .. ")，重置权威盘与顶出标志")
+        self._auth[key] = { board = nil, seq = 0, topOut = false }
+        slot = self._auth[key]
     end
-    if seq <= (self._authSeq or 0) then return end   -- 去重/乱序：只接受严格递增 seq
-    if not self._authBoard then
+    if seq <= (slot.seq or 0) then return end   -- 去重/乱序：只接受该玩家严格递增 seq
+    if not slot.board then
         local okNew, b = pcall(function()
             local nb = Board:new()
             nb.isAI = false
@@ -957,13 +1020,14 @@ function ClassicGameState:Auth_Piece(seq, pieceType, rot, x, y)
             return nb
         end)
         if not okNew or not b then
-            print("[Auth][Server/GS] 影子盘创建失败: " .. tostring(b))
+            print("[Auth][Server/GS] 影子盘创建失败 key=" .. tostring(key) .. ": " .. tostring(b))
             return
         end
-        self._authBoard = b
+        slot.board = b
     end
-    local b = self._authBoard
-    self._authSeq = seq
+    local b = slot.board
+    slot.seq = seq
+    local mySeat = self:_seatOfKey(key)
 
     pcall(function()
         -- 直接按上报的落定状态摆好活动块再锁定，绕开 spawn() 的随机 type/nextQueue
@@ -994,8 +1058,8 @@ function ClassicGameState:Auth_Piece(seq, pieceType, rot, x, y)
             -- [爆破特效] doClear 清整列时置的 pendingBlastFx，服务端播竖版光束（与消行特效同源同 seat）
             local blastFx = b:consumeBlastFx()
             if rows and #rows > 0 then
-                -- [特效] 我方盘用真人实际 seat（可能 0 或 1），不写死，避免与对方盘特效互换
-                local mySeat = self._humanSeat or 0
+                -- [双人修复] mySeat 已在函数开头按上报 playerKey 反推（见 _seatOfKey），
+                -- 双方各自消行各自定位，不再写死 _humanSeat。
                 local okCfg2, C2 = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
                 local fxClientMode = not (okCfg2 and type(C2) == "table" and C2.Clear
                     and C2.Clear.FxSpawnSide == "Server")
@@ -1024,28 +1088,33 @@ function ClassicGameState:Auth_Piece(seq, pieceType, rot, x, y)
     end)
 
     pcall(function()
-        self:CallClientFunctionMulticast("Auth_Ack", seq, b.score or 0, b.lines or 0, self._authTopOutReported == true)
+        -- [双人修复] 首参带 playerKey，客户端按 key 过滤只应用自己的权威结果
+        self:CallClientFunctionMulticast("Auth_Ack", key, seq, b.score or 0, b.lines or 0, slot.topOut == true)
     end)
     self._authLogged = (self._authLogged or 0) + 1
     if self._authLogged % 5 == 0 then
-        print("[Auth][Server/GS] 重放 seq=" .. tostring(seq) .. " type=" .. tostring(pieceType) ..
+        print("[Auth][Server/GS] 重放 key=" .. tostring(key) .. " seat=" .. tostring(mySeat) ..
+            " seq=" .. tostring(seq) .. " type=" .. tostring(pieceType) ..
             " rot=" .. tostring(rot) .. " x=" .. tostring(x) .. " y=" .. tostring(y) ..
             " → score=" .. tostring(b.score) .. " lines=" .. tostring(b.lines) ..
-            " over=" .. tostring(self._authTopOutReported == true))
+            " over=" .. tostring(slot.topOut == true))
     end
 end
 
 -- [P8] 客户端显式上报顶出：服务端权威记 over，并回一帧 ack 让客户端确认。
-function ClassicGameState:Auth_TopOut(authSeq)
-    if self._authTopOutReported then return end
-    self._authTopOutReported = true
-    local b = self._authBoard
+-- [双人修复] 按 playerKey 分槽记顶出，双方各自判 over，互不覆盖。
+function ClassicGameState:Auth_TopOut(playerKey, authSeq)
+    local key = tonumber(playerKey) or 0
+    local slot = self:_authSlotOf(key)
+    if slot.topOut then return end
+    slot.topOut = true
+    local b = slot.board
     local score, lines = b and (b.score or 0) or 0, b and (b.lines or 0) or 0
     pcall(function()
-        self:CallClientFunctionMulticast("Auth_Ack", tonumber(authSeq) or (self._authSeq or 0), score, lines, true)
+        self:CallClientFunctionMulticast("Auth_Ack", key, tonumber(authSeq) or (slot.seq or 0), score, lines, true)
     end)
-    print("[Auth][Server/GS] 权威顶出已确认 authSeq=" .. tostring(authSeq) ..
-        " score=" .. tostring(score) .. " lines=" .. tostring(lines))
+    print("[Auth][Server/GS] 权威顶出已确认 key=" .. tostring(key) ..
+        " authSeq=" .. tostring(authSeq) .. " score=" .. tostring(score) .. " lines=" .. tostring(lines))
 end
 
 -- [P2] 客户端回执：客户端 ApplySnapshot 后可调此白名单方法回报。
@@ -1060,8 +1129,8 @@ end
 
 -- ===== P5：结算上报（胜数榜 + 引擎胜负/积分 + 权威判定）=====
 -- 一局结束客户端调一次；单人打 AI 也走这里（win=true 时 playerKey 是本地玩家）。
--- 【权威判定】单人模式用服务端影子盘的 Auth_TopOut 标记覆盖客户端自报：真人被权威判顶出→必输，
--- 防止客户端误判/虚报。双人模式影子盘只有一份（混双盘），权威标记不可靠，仍沿用客户端上报。
+-- 【权威判定】单人模式用该玩家服务端影子盘的 Auth_TopOut 标记覆盖客户端自报：真人被权威判顶出→必输，
+-- 防止客户端误判/虚报。双人模式双方各有独立影子盘，权威标记可靠但胜负仍沿用客户端上报（不干涉对战结果）。
 -- 【引擎上报】GameOutcomeAPI.SetTeamRoundOutcome / BattleDataAPI.SetPlayerIntegral 均 ServerOnly，
 -- 只能在这里调；队伍 ID 取 PlayerAPI.GetPlayerTeamID，取不到回退玩家列表序号。
 function ClassicGameState:P5_ReportResult(win, playerKey)
@@ -1080,7 +1149,9 @@ function ClassicGameState:P5_ReportResult(win, playerKey)
     -- 真人数（LuaArray 0 基）：单人(含 AI)才启用权威覆盖
     local playerCount = players:Num()
     local finalWin = (win == true)
-    if playerCount < 2 and self._authTopOutReported then
+    -- [双人修复] 顶出标志改为按上报方 playerKey 取槽位；单人 key=0 槽仍等价于旧单例。
+    local reportSlot = self._auth and self._auth[tonumber(playerKey) or 0]
+    if playerCount < 2 and reportSlot and reportSlot.topOut then
         if finalWin then
             print("[P5][Server/GS] 权威改判：客户端自报赢，但服务端权威顶出已确认 → 改判输")
         end
@@ -1147,9 +1218,10 @@ function ClassicGameState:P5_ReportResult(win, playerKey)
             print("[Outcome][Server/GS] 队伍#" .. tostring(teamID) .. " key=" .. tostring(key) ..
                 " outcome=" .. tostring(outcome) .. " endFighting=" .. tostring(thisWin) ..
                 " ok=" .. tostring(okReport) .. (okReport and "" or (" err=" .. tostring(errReport))))
-            -- 积分：推权威盘分数（单人准；双人影子盘混合，仅作参考）
+            -- 积分：推该玩家自己的权威盘分数（分槽后双人各自准确）
             if type(BattleDataAPI) == "table" and type(BattleDataAPI.SetPlayerIntegral) == "function" then
-                local score = (self._authBoard and self._authBoard.score) or 0
+                local slot = self._auth and self._auth[key]
+                local score = (slot and slot.board and slot.board.score) or 0
                 pcall(function() BattleDataAPI.SetPlayerIntegral(ps, score) end)
             end
         end

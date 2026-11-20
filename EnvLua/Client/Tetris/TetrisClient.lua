@@ -43,7 +43,7 @@ function TetrisClient:new(host)
     o._flowButtons = {}
     o._readyGen = 0             -- 双方就绪代号（与服务端握手，跨局递增）
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
-    o._settingsLoaded = false   -- [P9] 存档是否已回传（关闭键等此标志）
+    o._settingsLoaded = false   -- [P9] 存档是否已回传（仅存档流程语义用；关闭键显示不依赖此标志）
     o._isFirstPlay = false      -- [P9] 是否首次玩（服务端无任何存档）
     o._langSnapshot = nil       -- [P9] 打开多语言界面时的语言快照
     o._soundSnapshot = nil      -- [P9] 打开声音界面时的音量快照
@@ -235,13 +235,10 @@ function TetrisClient:Init()
 end
 
 -- 显示准备界面关闭按钮（带 screen 守卫：玩家已点关闭进入后续界面后不再补发，避免游戏中误显示）。
+-- [2026-11-20] 去掉存档回传守卫：存档报错/回传卡住会导致关闭键永不显示、玩家卡在准备界面。
+-- 关闭键显示不再等 _settingsLoaded；语言/音量由 OnSettingsLoaded 到达后再应用（到得晚也只是稍后切换，不阻塞进入游戏）。
 function TetrisClient:_showPrepareCloseBtn(tag)
     if not self.ui then return end
-    -- [P9] 等存档回传后才显示：确保玩家点关闭进入开始界面时，语言/音量已按存档应用好。
-    if not self._settingsLoaded then
-        print("[DIAG][HelpUI] _showPrepareCloseBtn(" .. tostring(tag) .. ") 跳过：存档未回传")
-        return
-    end
     -- 仅在仍停留准备界面（screen 为 none/prepare）时补发；开始界面及之后一律跳过。
     local sc = self.ui.screen
     if sc ~= "none" and sc ~= "prepare" then
@@ -505,10 +502,11 @@ function TetrisClient:OnRoundStart()
     if self.phase == "init" then
         self.ui:InitializeAll()   -- 控件已在场：补齐初始显隐/标志/排行榜文本/声音交互
         self:_requestSettings(6)  -- [P9] 补发读档请求（Init 时服务端白名单可能尚未注册）
-        -- [P9] 存档回传兜底：6s 内服务端无响应（白名单未注册/请求丢失）则强制放行，避免玩家卡在准备界面。
+        -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（供存档流程语义用）。
+        -- 关闭键显示已不依赖此标志（见 _showPrepareCloseBtn），故这里的补发仅作冗余保障。
         self.host:AddTimerOnce(6.0, function()
             if not self._settingsLoaded then
-                print("[P9][Client] 存档回传超时，强制放行关闭按钮")
+                print("[P9][Client] 存档回传超时，标记已加载（关闭键不受影响）")
                 self._settingsLoaded = true
                 self:_showPrepareCloseBtn("SettingsTimeout")
             end

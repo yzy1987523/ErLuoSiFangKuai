@@ -66,9 +66,11 @@ function TetrisClientBattle:_reportLockedPieces()
         self._authTopOutReported = true
         pcall(function()
             local gs = Game:GetGameState()
-            if gs then gs:CallServerFunction("Auth_TopOut", self._authSeq) end
+            -- [双人修复] 首参带 selfKey：服务端按 playerKey 分影子盘，双人不再互相去重吞掉
+            if gs then gs:CallServerFunction("Auth_TopOut", self.selfKey or 0, self._authSeq) end
         end)
-        print("[Auth][Client] 上报顶出 topoutSeq=" .. tostring(b.topoutSeq) .. " authSeq=" .. tostring(self._authSeq))
+        print("[Auth][Client] 上报顶出 key=" .. tostring(self.selfKey) ..
+            " topoutSeq=" .. tostring(b.topoutSeq) .. " authSeq=" .. tostring(self._authSeq))
     end
     if not b.lastLockedPiece then return end
     local lockSeq = b.lastLockedPiece.seq or 0
@@ -79,16 +81,20 @@ function TetrisClientBattle:_reportLockedPieces()
     local seq, t, r, x, y = self._authSeq, p.type, p.rot, p.x, p.y
     pcall(function()
         local gs = Game:GetGameState()
-        if gs then gs:CallServerFunction("Auth_Piece", seq, t, r, x, y) end
+        -- [双人修复] 首参带 selfKey：服务端按 playerKey 分影子盘，双人不再互相去重吞掉
+        if gs then gs:CallServerFunction("Auth_Piece", self.selfKey or 0, seq, t, r, x, y) end
     end)
     if self._authSeq % 5 == 0 then
-        print("[Auth][Client] 上报落块 seq=" .. tostring(seq) .. " type=" .. tostring(t) ..
-            " rot=" .. tostring(r) .. " x=" .. tostring(x) .. " y=" .. tostring(y))
+        print("[Auth][Client] 上报落块 key=" .. tostring(self.selfKey) .. " seq=" .. tostring(seq) ..
+            " type=" .. tostring(t) .. " rot=" .. tostring(r) .. " x=" .. tostring(x) .. " y=" .. tostring(y))
     end
 end
 
 -- [P8] 服务端权威 ack：与本地 score/lines 比对，不一致则计数告警（手感不受影响，仅作权威校验）
-function TetrisClientBattle:OnAuthAck(seq, score, lines, over)
+-- [双人修复] playerKey 首参：multicast 广播给双方，只应用属于自己的 ack（playerKey=0 为单人兜底）。
+function TetrisClientBattle:OnAuthAck(playerKey, seq, score, lines, over)
+    local k = tonumber(playerKey) or 0
+    if k ~= 0 and (self.selfKey or 0) ~= 0 and k ~= self.selfKey then return end
     self._authAckScore, self._authAckLines = score, lines
     local b = self.localGame and self.localGame.board
     if not b then return end

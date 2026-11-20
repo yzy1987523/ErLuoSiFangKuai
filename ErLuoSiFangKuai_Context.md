@@ -270,6 +270,19 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **5 个触发点改造**（真人影子盘 Auth_Piece 2 处、AI 普通消行 2 处、AI 落石 1 处）：客户端模式改调 BroadcastClearFx；老 PlayClearFxForSeat/PlayBlastFxForSeat 保留作回退。
 - **回退开关**：两份 Config 新增 `FxSpawnSide="Client"`（改 "Server" 即回退老 SceneEffectAPI，便于 A/B 对比）。
 - **资源 key（2026-11-20 用户已给并填入）**：`FxActorPresetKey=46_ActorPreset_1877399573`（普通消行横条）、`BlastRowFxActorPresetKey=46_ActorPreset_719361273`（爆炸横条）、`BlastColumnFxActorPresetKey=46_ActorPreset_719361273`（**竖版光束=爆炸资源旋转生成，同 key**，靠 `BlastEffectRot.X=-90` 立起 + boardYaw、`BlastEffectScale` 区分，对齐旧服务端 PlayBlastFxForSeat 处理方式）。两个 key 均未在本地 `EnvLua/Preset/AssetRef.lua` 找到（搜全 EnvLua 零匹配）→ **须在 WOW Editor 注册这两个 ActorPreset（粒子组件 AutoActivate）+ update preset，AssetRef 才有键**；未注册时 ClearFxClient 只打一次 WARN 跳过、不影响玩法。
+
+## 真人对战「一方 3D Actor 没设置」根因与修复（2026-11-20，已部署待实跑）
+
+用户反馈：真人对战时一方的 hold/next、飘字、远景背景没设置，怀疑只处理了一方。**代码分析确认：创建层面四类 3D Actor 都是双盘生成的，问题在「灌数据/触发」层面沿用了「单人真人 + AI」模型**。根因三条，已全修：
+
+1. **权威影子盘单例 + 全局 seq 去重吞块（飘字/特效根因）**：`Auth_Piece` 原是单个 `_authBoard` + 全局 `_authSeq`，双人两客户端都从 seq=1 上报，第二方落块全被 `seq<=_authSeq` 丢弃 → 第二方消行不进账本 → 不弹飘字。修法：影子盘/seq/topOut 按 playerKey 分槽 `self._auth[key]={board,seq,topOut}`，加 `_authSlotOf(key)`/`_seatOfKey(key)`；特效/飘字 seat 从写死 `_humanSeat` 改为按上报方 key 反推。**协议变更（⚠ Server+Client 必须一起 push，否则参数错位）**：客户端 `Auth_Piece`/`Auth_TopOut` 首参加 `selfKey`；服务端 `Auth_Ack` 广播首参加 `playerKey`，客户端 GameState `Auth_Ack` 与 Battle `OnAuthAck` 均加首参并按 key 过滤（multicast 双方都收，只应用自己的）。结算权威改判/积分改按对应玩家槽位取，单人 key=0 槽行为不变。
+2. **hold/next fallback 串台**：`P7_ReportBigFrame`/`_flushBigFramePending` 原逻辑「key 未匹配→fallback `_humanSeat`」，双人第二方 key 一旦没匹配就把数据灌进第一方大框。修法：仅当「未确认双人」（`_seatKeys` 两 seat 都非 0 才算双人）时才允许单人兜底；双人下未匹配的 key 走暂存等 seat 就绪，不灌错盘。
+3. **编辑器无法验证双人**：加了单开自测钩子——`ClassicGameState.lua` 顶部 `SELF_TEST_2P=false`（硬开关），改 true + push + 真机单开，开局 3.5s 自动伪造第二方（`oppSeat`）灌 `bigframe_2` hold/next、弹 +300 飘字、广播消行特效，看 `[SelfTest2P]` 日志 + 第二方盘旁是否显示；检测到真实双人自动跳过。**验证完必须改回 false 再 push**。
+
+**待实跑**：双人真机看 `[Auth][Server/GS] 重放 key=X seat=Y` 两路都在涨、两方飘字/特效各落各盘；单开自测看第二方 hold/next/飘字/特效。若单人 `Auth_Ack` 对账全乱说明 Server/Client 没同步（参数错位）；若第二方仍无 3D Actor，优先看 `[BGWidget]` 里 index=2 是否「出生点装置未注入」（这是装置配置问题，非代码漏半边）。改动文件：`Server/Actor/ClassicGameState.lua`、`Client/Tetris/TetrisClientBattle.lua`、`Client/Actor/ClassicGameState.lua`。静态检查：括号平衡 + 块配对 delta=0，lints 仅既有引擎全局注入误报。
+
+## 开局帮助界面/关闭键卡死热修（2026-11-20，已部署待实跑）
+用户实跑反馈「真人开局后帮助界面一直没显示」，排查确认是**存档回传卡住**：`TetrisClient:_showPrepareCloseBtn` 第一道守卫 `if not self._settingsLoaded then return end`，而 `_settingsLoaded` 只在 `OnSettingsLoaded`（P9_SettingsData 回传）里置 true；真人对战下 P9 回传因 `findPlayerStateByKey(key)` 找不到 ps / 客户端 selfKey 过滤而不到达 → 关闭键永不显示、玩家卡在准备界面。修法（只改 `EnvLua/Client/Tetris/TetrisClient.lua`，用户明确「先去掉关闭键的存档判断」）：删掉 `_showPrepareCloseBtn` 里的 `_settingsLoaded` 守卫，仅保留 screen 守卫（none/prepare 才显示，防游戏中误弹）。`OnSettingsLoaded` 仍会在回传到达后应用语言/音量（到得晚只稍后切换，不阻塞进入游戏）；6s 超时兜底与字段注释同步更新为「仅存档语义、关闭键不依赖」。静态检查：括号平衡 + 块配对 delta=0。**待实跑**：开局关闭键应立即显示（日志 `[DIAG][HelpUI] _showPrepareCloseBtn(OnRoundStart) → 显示...`，不再出现「跳过：存档未回传」）。
 - **待实跑**：注册资源后消行/爆炸应两端各自播粒子；日志 `[Fx][Server/GS] 广播 P7_ClearFx` + `[ClearFxClient] 已生成` + `[Fx][Client] P7_ClearFx`。资源未注册时只有 WARN、无特效属预期。
 
 **补丁16-消行/爆炸时序重构（2026-11-20，已部署待实跑）**：用户实跑反馈时机全错——爆炸"落块后0.5s方块消失→再0.5s特效→1s特效结束→0.5s坍塌"，消行"0.2s消失→1s坍塌→0.3s才播特效"。正确流程=**方块消失瞬间即特效起播、特效播完即坍塌**。根因：真人盘消行数据(rows/blastRows/blastFx)在 ClientGame doClear 当帧已产生，但特效却绕 `Auth_Piece` RPC→影子盘重放→`P7_ClearFx` 广播回来才播（往返~0.5s），而坍塌计时从 doClear 当帧开始→特效天然滞后。修法：

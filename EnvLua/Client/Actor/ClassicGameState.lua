@@ -150,10 +150,11 @@ function ClassicGameState:P7_ClearFx(seat, rows, blastRows, blastCols)
 end
 
 -- ===== P8：服务端权威 ack（每块重放后的权威 score/lines/over），转给 Battle 对账 =====
-function ClassicGameState:Auth_Ack(seq, score, lines, over)
+-- [双人修复] 首参 playerKey：multicast 会广播给双方，客户端按 playerKey 过滤，只应用自己的权威结果。
+function ClassicGameState:Auth_Ack(playerKey, seq, score, lines, over)
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
     if okBT and Battle.Current and Battle.Current.OnAuthAck then
-        pcall(Battle.Current.OnAuthAck, Battle.Current, seq, score, lines, over)
+        pcall(Battle.Current.OnAuthAck, Battle.Current, playerKey, seq, score, lines, over)
     end
 end
 
