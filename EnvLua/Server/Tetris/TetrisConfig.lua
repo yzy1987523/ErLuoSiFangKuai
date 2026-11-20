@@ -1439,6 +1439,9 @@ TetrisConfig.HintText = ci("1_CreativeInstance_23643900239436700")
 TetrisConfig.LoadingScreen = ci("1_CreativeInstance_23643899809238462")
 -- Loading 进度条：loading 显示期间 LoadingTime 秒内从 0 填充到 100%
 TetrisConfig.LoadingProgress = ci("1_CreativeInstance_23643899128297494")
+-- 启动前遮挡图：从显示「开始界面」起盖住画面，直到 loading 隐藏（进入对局）才隐藏；重开回开始界面会再次显示。
+-- 把下面的 FILL 占位换成你在 UI Editor 新放图片的 InstanceUUID；未放置时 ci() 返回 nil，显隐逻辑自动跳过。
+TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- Loading 持续时间（秒）：初始遮罩超时隐藏、对象生成期 loading 到时、以及进度条填充动画时长。
 -- 三处共用此值，改这一项即可统一调整 loading 节奏。默认 1 秒。
 TetrisConfig.LoadingTime = 3

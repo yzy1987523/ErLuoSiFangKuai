@@ -231,6 +231,8 @@ function ClientUI:HideInitUI()
     -- Loading 遮罩/进度条编辑器可能预置常驻可见，开局强制隐藏（遮罩是图片，HideForce 连透明度一起压 0）
     self:HideForce(C.LoadingScreen)
     self:HideForce(C.LoadingProgress)
+    -- 启动前遮挡图：开局先强制隐藏（编辑器可能预置常驻可见），显示开始界面时 ShowStart 再点亮。
+    self:HideForce(C.PreStartCover)
     -- 对局 HUD（头像/操作区）与游戏内声音入口：开局强制隐藏，选完技能显示 Loading 时再点亮
     self:_setHudVisible(false)
     -- 敌方分数初始化为 0（编辑器预置残留分数，如截图里的 1960），双方 HUD 文本一并归零
@@ -453,12 +455,16 @@ function ClientUI:ShowStart()
     self:WidgetOpacity(H.BtnClose, 0.0)
     self:_goto("start", function()
         local S = Config.SkillSelect or {}
+        -- 启动前遮挡图：显示开始界面时一并点亮，盖住启动阶段的底层画面，直到 loading 隐藏才撤。
+        -- 用 ShowForce 绕过幂等缓存并恢复 opacity（HideForce 曾压 0），确保重开回开始界面时同样能显示。
+        self:ShowForce(Config.PreStartCover)
         self:Show(S.StartPanel, true)   -- 开始界面稳定显示
         self:Show(S.StartBtn, true)
         self:_showStartEntrances(true)  -- 帮助/声音/语言/排行榜入口随开始界面一起显示
         -- 父面板显示会异步带出子控件、覆盖刚下发的显隐；延迟强制补写一次，避免"显示不全"。
         self.host:AddTimerOnce(0.25, function()
             if self.screen ~= "start" then return end
+            self:ShowForce(Config.PreStartCover)   -- 补写：防引擎异步重置把遮挡图藏回去
             self:ShowForce(S.StartPanel)
             self:ShowForce(S.StartBtn)
             self:_showStartEntrancesForce()
@@ -704,6 +710,8 @@ end
 function ClientUI:HideLoading()
     self._loadingVisible = false
     self._progressGen = (self._progressGen or 0) + 1   -- 令牌杀死进行中的进度动画
+    -- 隐藏 loading 即进入对局：此时才撤掉启动前遮挡图（从开始界面一路盖到这里）。
+    self:HideForce(Config.PreStartCover)
     local id = Config.LoadingScreen
     local pid = Config.LoadingProgress
     if id then self:Show(id, false) end
