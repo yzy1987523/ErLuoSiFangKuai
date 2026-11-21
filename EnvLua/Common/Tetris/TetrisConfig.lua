@@ -17,6 +17,9 @@ TetrisConfig.Clear = {
     -- 正确流程：方块消失瞬间 = 特效起播；特效完整播完 = 立刻坍塌（两盘一致）。
     -- 特效时长即坍塌等待时长，ClientGame / TetrisAIDriver / ClearFxClient 三处共用，严格对齐。
     EffectDuration = 0.5,       -- 普通消行特效时长（秒）
+    -- 【普通消行坍塌停留旋钮】特效播完后额外空等多久才坍塌（秒）。默认 0.25。
+    -- 调大 = 满行/消除结果停留更久、坍塌更慢；调 0 = 特效播完立刻坍塌（旧行为）。只影响普通消行，爆炸不受影响。
+    NormalCollapseHold = 0.1,
     BlastEffectDuration = 1.0,  -- 爆炸横条 / 竖版光束特效时长（秒）
     -- 【爆炸坍塌提前补偿】秒。实跑 After 定时器触发比设定晚约 0.2s，坍塌视觉偏慢；
     -- 爆炸坍塌等待 = BlastEffectDuration - BlastCollapseLead，使坍塌与特效结束对齐。默认 0.2，按需调。

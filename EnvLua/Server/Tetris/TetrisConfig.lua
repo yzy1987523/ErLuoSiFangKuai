@@ -16,6 +16,7 @@ TetrisConfig.Clear = {
     -- ===== [特效客户端化·2026-11-20 时序模型] 与 Common 同步 =====
     -- 正确流程：方块消失瞬间=特效起播；特效播完=立刻坍塌。特效时长即坍塌等待，三处共用。
     EffectDuration = 0.5,       -- 普通消行特效时长（秒）
+    NormalCollapseHold = 0.1,  -- 普通消行特效播完后的额外停留（秒），与 Common 同步；爆炸不受影响
     BlastEffectDuration = 1.0,  -- 爆炸横条/竖版光束特效时长（秒）
     BlastCollapseLead = 0.2,    -- 爆炸坍塌提前补偿（秒），与 Common 同步
     -- 【已弃用】PreClearDelay/BlastAfterFxDelay 仅为兼容旧回退分支保留。

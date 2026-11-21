@@ -224,9 +224,13 @@ function ClientGame:_startClearSequence(cleared, blastRows, delta)
         or (type(CLEAR_CFG.EffectDuration) == "number" and CLEAR_CFG.EffectDuration or 0.5)
     self._clearTarget = fxDur
     if isBlastClear then
-        -- 实跑 After 定时器约晚 0.2s 触发，坍塌视觉偏慢 → 爆炸等待减补偿，与特效结束对齐。
+        -- 爆炸手感已对：保持"特效播完即坍塌"（含提前补偿），不受普通消行的 hold 影响。
         local lead = (type(CLEAR_CFG.BlastCollapseLead) == "number") and CLEAR_CFG.BlastCollapseLead or 0
         self._clearTarget = math.max(0.1, fxDur - lead)
+    else
+        -- [普通消行停留] 特效播完后额外空等一小段再坍塌，让满行/消除结果多停留一会儿。
+        local hold = (type(CLEAR_CFG.NormalCollapseHold) == "number") and CLEAR_CFG.NormalCollapseHold or 0
+        self._clearTarget = fxDur + hold
     end
     self._clearElapsed = 0
     print("[ClearDbg] _startClearSequence 开始 cleared=" .. tostring(cleared) ..
@@ -517,10 +521,14 @@ function ClientGame:tick()
             if not okR then print("[ClearDbg][ERR] 强制收尾失败: " .. tostring(errR)) end
             return true
         end
-        self._clearElapsed = (self._clearElapsed or 0) + b:getGravityInterval()
-        local target = self._clearTarget or 0.35
+        -- [修复] tick 自驱动仅作 After 定时器丢失时的兜底，绝不能抢在 After 前面：
+        -- 阈值 = target + 一个重力周期宽限，确保 After(普通0.75s) 先触发，hold 不被吃掉。
+        -- 旧代码直接用 target 判断，硬降后紧跟的 gravityTick 加 0.8 就跨过 0.75 → 瞬间坍塌。
+        local gstep = b:getGravityInterval()
+        self._clearElapsed = (self._clearElapsed or 0) + gstep
+        local target = (self._clearTarget or 0.35) + gstep  -- 含一个重力周期的兜底宽限
         print("[ClearDbg] tick 消行等待 elapsed=" .. tostring(self._clearElapsed) ..
-            "/" .. tostring(target) .. " clearFullRows=" .. tostring(b._clearFullRows ~= nil))
+            "/" .. tostring(target) .. "(含兜底宽限) clearFullRows=" .. tostring(b._clearFullRows ~= nil))
         if self._clearElapsed >= target then
             local okF, errF = pcall(function() self:_finishClearSequence(self._clearLastCount or 0) end)
             if not okF then print("[ClearDbg][ERR] tick自驱动finish失败: " .. tostring(errF)) end

@@ -144,6 +144,10 @@ function TetrisAIDriver:_advanceClear(b)
             if isBlast then
                 local lead = (type(cl.BlastCollapseLead) == "number") and cl.BlastCollapseLead or 0
                 collapseWait = math.max(0.1, fxDur - lead)
+            else
+                -- [普通消行停留] 与真人盘同源：特效播完后额外空等 NormalCollapseHold 再坍塌
+                local hold = (type(cl.NormalCollapseHold) == "number") and cl.NormalCollapseHold or 0
+                collapseWait = fxDur + hold
             end
             self._clearWait = math.max(1, math.floor(collapseWait / (self.interval or 0.1) + 0.5))
             print("[ClearDbg][AI] showRows 等待=" .. tostring(self._clearWait) .. "步 特效=" .. tostring(fxDur)
