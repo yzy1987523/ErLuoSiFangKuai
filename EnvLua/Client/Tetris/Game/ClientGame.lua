@@ -140,10 +140,20 @@ function ClientGame:UseSkill(key)
     return true
 end
 
--- 对手回执：SK08 对手当前块落地 → 解 CD
+-- 对手回执：SK08 对手当前块落地 → 解 CD；SK01 被限制块生成/落地 → 施法方 caster 图显隐
 function ClientGame:OnVersusFeedback(kind, fromKey)
     if fromKey and fromKey ~= 0 and fromKey == self.playerKey then return end
-    if kind == "swapLanded" then self.cd.SK08 = nil end
+    if kind == "swapLanded" then
+        self.cd.SK08 = nil
+    elseif kind == "noRotateStart" then
+        -- 我施加的限制在被限制方已真正生效（其被锁块 spawn）→ 点亮施法方 caster 图
+        self._noRotateCastActive = true
+        print("[SK01] 收到 noRotateStart → 施法方 caster 图显示")
+    elseif kind == "noRotateLanded" then
+        -- 被限制块的限制已结束（落地）→ 隐藏施法方 caster 图
+        self._noRotateCastActive = false
+        print("[SK01] 收到 noRotateLanded → 施法方 caster 图隐藏")
+    end
 end
 
 -- 受术方本地的"施法方替身"：跨端无法传真实施法方对象，用 no-op stub 让 Board 的减益
@@ -166,7 +176,9 @@ function ClientGame:ApplyVersusEffect(kind, n, fromKey)
     if kind == "noRotate" then
         b.noRotateNext = (b.noRotateNext or 0) + (n or 1)
         b.pendingRotateLockRequester = self:_makeRequesterStub()
-        self:_hint("NoRotateImg", 1.7)
+        -- [SK01 提示] 被限制方：victim 图由本地 rotateLockRequester 在场状态驱动（落地才隐藏），
+        -- 并经 pollVersusFeedback 在 spawn/落地边沿发 noRotateStart/Landed 回执给施法方驱动其 caster 图。
+        print("[SK01] 收到 noRotate 减益 层数=" .. tostring(b.noRotateNext) .. "（victim图本地驱动+回执施法方）")
     elseif kind == "swap" then
         b.swapRequested = true
         b.pendingSwapRequester = self:_makeRequesterStub()
@@ -183,6 +195,7 @@ function ClientGame:ApplyVersusEffect(kind, n, fromKey)
 end
 
 -- [对战] 轮询：受术方的 swap 减益被 Board 消费（当前块落地）后，回执施法方解除 SK08 CD。
+-- 同时检测 SK01 被限制块 rotateLockRequester 的 spawn/落地边沿，回执施法方驱动 caster 图。
 -- 由 Battle 的 gravityTick 每帧调用（ClientGame.tick 有多个 early-return，放这里可靠）。
 function ClientGame:pollVersusFeedback()
     local b = self.board
@@ -193,6 +206,15 @@ function ClientGame:pollVersusFeedback()
         self._swapFromKey = nil
     end
     self._prevSwapRequested = cur
+
+    -- [SK01] 被限制方：被锁块 spawn（requester 置位）→ 发 noRotateStart；落地（清空）→ 发 noRotateLanded。
+    -- 只有真正被限制的盘 requester 才非 nil；施法方本地盘恒 nil，不会误发。
+    local nr = (b.rotateLockRequester ~= nil)
+    if self._prevRotateLockActive ~= nil and nr ~= self._prevRotateLockActive then
+        self:_emitVersus(nr and "noRotateStart" or "noRotateLanded", 0)
+        print("[SK01] 回执 " .. (nr and "noRotateStart(被锁块spawn)" or "noRotateLanded(被锁块落地)"))
+    end
+    self._prevRotateLockActive = nr
 end
 
 -- ===================== 消行结算（强时序，清单 §3） =====================
@@ -625,7 +647,11 @@ function ClientGame:BuildUIState()
     us.garbageRecv = b.pendingGarbage or 0
     us.garbageSent = self.garbageSent or 0
     us.pendingSwap = b.swapLrRequesterKey ~= nil or b.pendingSwapNext == true
-    us.pendingNoRotate = b.rotateLockRequesterKey ~= nil or b.noRotateNext > 0
+    -- [SK01 victim 图] 被限制方本地盘：rotateLockRequester（spawn 被锁块时置位、落地 lockPiece 时清空）
+    -- 表示"我被限制进行中"，驱动本机 rotLockVictimImg。旧字段名 rotateLockRequesterKey 不存在，恒 nil。
+    us.pendingNoRotate = b.rotateLockRequester ~= nil
+    -- [SK01 caster 图] 施法方：收到被限制方 noRotateStart/Landed 回执后置位/清空，驱动本机 rotLockCasterImg
+    us.castNoRotate = self._noRotateCastActive == true
     return us
 end
 

@@ -2,159 +2,258 @@
 过滤（如：文本、!排除、\转义）或 ↕ 浏览历史
 .*
 清空日志
-[16:52:45] [VSCode] [Info] WowEditor: 上传工程成功
-[16:53:01] [VSCode] [Server] [Info] [07:26] [SandboxRcMain] Begin _G:table: 0x7f694fb59b40
-[16:53:01] [VSCode] [Server] [Info] [07:26] [SandboxEventMgr] Begin _G:table: 0x7f694fb59b40
-[16:53:01] [VSCode] [Server] [Info] [07:26] [SandboxRcMain] End
-[16:53:01] [VSCode] [Server] [Info] [00:00] [WoWGameMain] Instance created
-[16:53:01] [VSCode] [Server] [Info] [00:00] [ServerGameMain]ctor
-[16:53:01] [VSCode] [Server] [Info] [00:00] [P0][Server/GS] OnReceiveBeginPlay 触发
-[16:53:01] [VSCode] [Server] [Info] [00:00] [P0][Server/GS] RegisterServerFunction = true nil
-[16:53:01] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:00] [Tetris][BGWidget] 远景背景 3D UI 挂件已生成 (D=-1.0 index=1 基于出生点)
-[16:53:01] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:00] [Tetris][BGWidget] 远景背景 3D UI 挂件已生成 (D=-1.0 index=2 基于出生点)
-[16:53:01] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:00] [WoWGameMain]_OnStart
-[16:53:01] [VSCode] [Server] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:20000 Seq:10000000 OwnerUID:nil
-[16:53:01] [VSCode] [Server] [Info] [00:00] [ServerGameMain]OnStart (client-authoritative: 无 UI 操作)
-[16:53:01] [VSCode] [Server] [Info] [00:00] [BuildVersion] Server = 163
-[16:53:01] [VSCode] [Server] [Info] [00:00] [ServerGameMain]OnGameStart
-[16:53:01] [VSCode] [Server] [Info] [00:01] [ServerGameMain]OnRoundStart
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [Tetris][ScorePopup] 新建 Actor (累计 1)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [Tetris][ScorePopup] 新建 Actor (累计 2)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 behind_1 index=1 pos=(282.49,150.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 bigframe_1 index=1 pos=(283.50,150.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdrop_1 index=1 pos=(282.50,150.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdropSmall_1 index=1 pos=(283.51,149.50,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 behind_2 index=2 pos=(267.51,175.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 bigframe_2 index=2 pos=(266.50,175.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdrop_2 index=2 pos=(267.50,175.00,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:01] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdropSmall_2 index=2 pos=(266.49,175.50,101.39)
-[16:53:01] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] 玩家 key=2871792184 站位m=(234.0,175.0) d0=84.770277810091 d1=1.0 → seat1
-[16:53:01] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] seat 归属缓存: 我方(真人)=seat1 对方(AI)=seat0
-[16:53:01] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] BoardTransform 下发=true 出生点0=(315.0,150.0) 出生点1=(235.0,175.0) seat0[玩家0] origin=(283.0,154.59,111.07999694824) right=(-2.4492935982947e-16,-1.0,0) seat1[玩家2871792184] origin=(266.99999877761,170.40999147788,111.07999694824)
-[16:53:02] [VSCode] [Server] [Info] [00:00] [ServerGameMain]OnGameStart
-[16:53:02] [VSCode] [Server] [Info] [00:01] [ServerGameMain]OnRoundStart
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [Tetris][ScorePopup] 新建 Actor (累计 1)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [Tetris][ScorePopup] 新建 Actor (累计 2)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 behind_1 index=1 pos=(282.49,150.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 bigframe_1 index=1 pos=(283.50,150.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdrop_1 index=1 pos=(282.50,150.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdropSmall_1 index=1 pos=(283.51,149.50,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 behind_2 index=2 pos=(267.51,175.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 bigframe_2 index=2 pos=(266.50,175.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdrop_2 index=2 pos=(267.50,175.00,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:01] [S3D] 已生成 backdropSmall_2 index=2 pos=(266.49,175.50,101.39)
-[16:53:02] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] 玩家 key=2871792184 站位m=(234.0,175.0) d0=84.770277810091 d1=1.0 → seat1
-[16:53:02] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] seat 归属缓存: 我方(真人)=seat1 对方(AI)=seat0
-[16:53:02] [VSCode] [Server] [Info] [00:01] [P7][Server/GS] BoardTransform 下发=true 出生点0=(315.0,150.0) 出生点1=(235.0,175.0) seat0[玩家0] origin=(283.0,154.59,111.07999694824) right=(-2.4492935982947e-16,-1.0,0) seat1[玩家2871792184] origin=(266.99999877761,170.40999147788,111.07999694824)
-[16:53:02] [VSCode] [Server] [Info] [07:26] [SandboxRcMain] Begin _G:table: 0x7f694fb59b40
-[16:53:02] [VSCode] [Server] [Info] [07:26] [SandboxEventMgr] Begin _G:table: 0x7f694fb59b40
-[16:53:02] [VSCode] [Server] [Info] [07:26] [SandboxRcMain] End
-[16:53:02] [VSCode] [Server] [Info] [00:00] [WoWGameMain] Instance created
-[16:53:02] [VSCode] [Server] [Info] [00:00] [ServerGameMain]ctor
-[16:53:02] [VSCode] [Server] [Info] [00:00] [P0][Server/GS] OnReceiveBeginPlay 触发
-[16:53:02] [VSCode] [Server] [Info] [00:00] [P0][Server/GS] RegisterServerFunction = true nil
-[16:53:02] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:00] [Tetris][BGWidget] 远景背景 3D UI 挂件已生成 (D=-1.0 index=1 基于出生点)
-[16:53:02] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:00] [Tetris][BGWidget] 远景背景 3D UI 挂件已生成 (D=-1.0 index=2 基于出生点)
-[16:53:02] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:02] [VSCode] [Server] [Info] [00:00] [WoWGameMain]_OnStart
-[16:53:02] [VSCode] [Server] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:20000 Seq:10000000 OwnerUID:nil
-[16:53:02] [VSCode] [Server] [Info] [00:00] [ServerGameMain]OnStart (client-authoritative: 无 UI 操作)
-[16:53:02] [VSCode] [Server] [Info] [00:00] [BuildVersion] Server = 163
-[16:53:03] [VSCode] [Client] [Info] [07:38] [SandboxRcMain] Begin _G:table: 000000011606E510
-[16:53:03] [VSCode] [Client] [Info] [07:38] [SandboxEventMgr] Begin _G:table: 000000011606E510
-[16:53:03] [VSCode] [Client] [Info] [07:38] [SandboxRcMain] End
-[16:53:03] [VSCode] [Client] [Info] [00:00] [WoWGameMain] Instance created
-[16:53:03] [VSCode] [Client] [Info] [00:00] [ClientGameMain]ctor
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] [WoWGameMain]_OnStart
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:20000 Seq:10000000 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [ClientGameMain]OnStart
-[16:53:03] [VSCode] [Client] [Info] [00:00] [BuildVersion] Client = 163
-[16:53:03] [VSCode] [Client] [Info] [00:00] [DIAG][HelpUI] _applyLocalPs(Init) 本地玩家 key=2871792184
-[16:53:03] [VSCode] [Client] [Info] [00:00] [P9][Client] 读档请求已发 key=2871792184
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000001 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000002 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000003 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000004 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000005 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000006 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000007 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000008 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000009 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000010 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000011 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000012 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000013 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000014 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000015 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000016 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000017 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000018 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000019 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000020 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000021 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000022 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000023 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000024 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000025 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000026 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:120000 Seq:10000027 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [DIAG][HelpUI] Init 阶段 phase=init BtnClose=23643898864466685 → WidgetOpacity(0) ONLY
-[16:53:03] [VSCode] [Client] [Info] [00:00] [ClientUI][TRACE] WidgetOpacity id=23643898864466685(HelpUI.BtnClose) v=0.0
-[16:53:03] [VSCode] [Client] [Info] [00:00] [SandboxRcMain] VP_AddEvent EventID:10000 Seq:10000028 OwnerUID:nil
-[16:53:03] [VSCode] [Client] [Info] [00:00] [ClientGameMain]OnGameStart
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] [P7][Client/GS] BoardTransform 收到 p0=0 p1=2871792184 origin0=(283,154.59,111.07999694824)
-[16:53:03] [VSCode] [Client] [Info] [00:00] [P7][Client/GS] BoardTransform 已缓存到 Pending（Battle 未创建）
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:03] [VSCode] [Client] [Info] [00:00] WoWActor OnReceiveBeginPlay
-[16:53:05] [VSCode] [Client] [Info] [00:01] [P0][Client/GS] CallServerFunction 发送 = true nil
-[16:53:05] [VSCode] [Client] [Info] [00:02] [P9][Client] 设置读档 lang=2 bgm=0.6 sfx=0.6 hasSave=false（首次玩，使用默认设置）
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][LangInd] id=23643899207371602 uuid=1_CreativeInstance_23643899207371602 visible=false
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][LangInd] id=23643901449614918 uuid=1_CreativeInstance_23643901449614918 visible=true
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][LangInd] id=23643900928254313 uuid=1_CreativeInstance_23643900928254313 visible=false
-[16:53:05] [VSCode] [Client] [Info] [00:02] [DIAG][HelpUI] _showPrepareCloseBtn(SettingsLoaded) → 显示准备界面 Panel + BtnClose screen=none
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][TRACE] ShowForce id=23643900490162089(HelpUI.Panel) visible=true frame=-1
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][TRACE] WidgetOpacity id=23643898864466685(HelpUI.BtnClose) v=1.0
-[16:53:05] [Device] [Server] [Info] [00:00] [00:00] 物件 [ 出生点装置 2] 的事件 [生成玩家] 触发了物件 [ 镜头装置 2] 的事件 [启用装置]
-[16:53:05] [Device] [Server] [Info] [00:00] [00:00] 物件 [ 出生点装置 2] 的事件 [生成玩家] 触发了物件 [ 镜头装置 2] 的事件 [激活镜头]
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][TRACE] ShowForce id=23643900490162089(HelpUI.Panel) visible=true frame=-1
-[16:53:05] [VSCode] [Client] [Info] [00:02] [ClientUI][TRACE] WidgetOpacity id=23643898864466685(HelpUI.BtnClose) v=1.0
-[16:53:05] [VSCode] [Server] [Info] [00:17] [P9][Server/GS] 存档已读并回传 key=2871792184 lang=2 bgm=0.6 sfx=0.6 hasSave=false
-[16:53:06] [VSCode] [Server] [Info] [00:17] [P9][Server/GS] 存档已读并回传 key=2871792184 lang=2 bgm=0.6 sfx=0.6 hasSave=false
-[16:53:06] [VSCode] [Server] [Info] [00:18] [P0][Server/GS] P0_OnClientPing 收到客户端调用: hello-from-client
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] HideForce id=23643901052682011(GarbageHint[1].Recv.base) visible=false frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] HideForce id=23643898075956766(GarbageHint[1].Recv.num) visible=false frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] HideForce id=23643900563538121(GarbageHint[3].Recv.base) visible=false frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] HideForce id=23643901376145582(GarbageHint[3].Recv.num) visible=false frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] ShowForce id=23643901080731614(GarbageHint[2].Recv.base) visible=true frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [ClientUI][TRACE] ShowForce id=23643901473887207(GarbageHint[2].Recv.num) visible=true frame=2
+[08:37:46] [VSCode] [Client] [Info] [00:16] [Hint] 收垃圾 Recv 提示 +5 行
+[08:37:46] [VSCode] [Client] [Info] [00:16] [P4] 对手盘 快照#25 已落格数=22 tag=AI-P3
+[08:37:46] [VSCode] [Client] [Info] [00:16] [P3][Client/GS] AI快照#=25 Apply=true score=550 lines=3 active=5 over=false
+[08:37:46] [VSCode] [Server] [Info] [00:16] [ClearDbg][AI] clearing 展示坍塌 left=1
+[08:37:46] [VSCode] [Server] [Info] [00:16] [Versus][AI] 扔垃圾给真人 +5 行
+[08:37:46] [VSCode] [Server] [Info] [00:16] [ClearDbg][AI] clearing 出块完成 active=true
+[08:37:46] [VSCode] [Server] [Info] [00:16] [Skill][AI] 释放技能 key=SK02 tier=hard
+[08:37:47] [VSCode] [Client] [Info] [00:17] [P4] 对手盘 快照#30 已落格数=30 tag=AI-P3
+[08:37:47] [VSCode] [Client] [Info] [00:17] [P3][Client/GS] AI快照#=30 Apply=true score=550 lines=3 active=1 over=false
+[08:37:47] [VSCode] [Client] [Info] [00:17] [ClearFxClient] spawnFx tag=横行 row=19 blast=false key=46_ActorPreset_1064057379 AssetRef取到=true AssetRef表=true
+[08:37:47] [VSCode] [Client] [Info] [00:17] [ClearFxClient] 横行 row=19 blast=false 已生成 setOk=true pos=(283.0,148.6,92.7) key=46_ActorPreset_1064057379
+[08:37:47] [VSCode] [Server] [Info] [00:18] [DIAG][clearLines] cleared=1 fullRows={19} blast=
+[08:37:47] [VSCode] [Server] [Info] [00:18] [Fx][Server/GS] 广播 P7_ClearFx fromKey=0 seat=0 rows=1 blastRows=0 blastCols=0
+[08:37:47] [VSCode] [Server] [Info] [00:18] [Popup][Server/GS] 飘字 seat=0 +150 combo=1 显示=true
+[08:37:47] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] lockPaused→doClear cleared=1 clearing=true
+[08:37:47] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] showRows 等待=6步 特效=0.5s 坍塌等待=0.6s
+[08:37:47] [VSCode] [Client] [Info] [00:17] [GarbageFxClient][DIAG] travel done expect=(267.0,167.4,91.7) actual=267.0,167.4,91.7
+[08:37:47] [VSCode] [Client] [Info] [00:17] [P4] 对手盘 快照#35 已落格数=25 tag=AI-P3
+[08:37:47] [VSCode] [Client] [Info] [00:17] [P3][Client/GS] AI快照#=35 Apply=true score=700 lines=4 active=nil over=false
+[08:37:48] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] clearing 展示满行消失 left=5
+[08:37:48] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] clearing 展示满行消失 left=4
+[08:37:48] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] clearing 展示满行消失 left=3
+[08:37:48] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] clearing 展示满行消失 left=2
+[08:37:48] [VSCode] [Client] [Info] [00:18] [P4] 对手盘 快照#40 已落格数=25 tag=AI-P3
+[08:37:48] [VSCode] [Client] [Info] [00:18] [P3][Client/GS] AI快照#=40 Apply=true score=700 lines=4 active=nil over=false
+[08:37:48] [VSCode] [Client] [Info] [00:18] [Versus][Client] 收到 kind=garbage n=1 from=0 selfKey=3527291448
+[08:37:48] [VSCode] [Client] [Info] [00:18] [GarbageFxClient][DIAG] 初始定位 setOk=true expect=(283.0,157.6,92.7) actual=283.0,157.6,92.7
+[08:37:48] [VSCode] [Client] [Info] [00:18] [GarbageFxClient] 拖尾已生成 from=(283.0,157.6,92.7) to=(267.0,167.4,91.7) travel=1.2 dur=1.6
+[08:37:48] [VSCode] [Server] [Info] [00:18] [ClearDbg][AI] clearing 展示满行消失 left=1
+[08:37:48] [VSCode] [Server] [Info] [00:19] [DIAG][collapse done] blast=0 cols=X................... XXX................. XXX................. XX.................. XX.................. XXX................. XXX................. XX.................. .XXXX............... XX..................
+[08:37:48] [VSCode] [Server] [Info] [00:19] [ClearDbg][AI] clearing 已坍塌，等待出块
+[08:37:48] [VSCode] [Server] [Info] [00:19] [ClearDbg][AI] clearing 展示坍塌 left=2
+[08:37:48] [VSCode] [Server] [Info] [00:19] [ClearDbg][AI] clearing 展示坍塌 left=1
+[08:37:48] [VSCode] [Server] [Info] [00:19] [Versus][AI] 扔垃圾给真人 +1 行
+[08:37:48] [VSCode] [Server] [Info] [00:19] [ClearDbg][AI] clearing 出块完成 active=true
+[08:37:48] [VSCode] [Client] [Info] [00:18] [GarbageFxClient][DIAG] first tick t=0.03 setOk=true expect=(282.6,157.8,92.7) actual=282.6,157.8,92.7
+[08:37:48] [VSCode] [Client] [Info] [00:18] [P4] 对手盘 快照#45 已落格数=29 tag=AI-P3
+[08:37:48] [VSCode] [Client] [Info] [00:18] [P3][Client/GS] AI快照#=45 Apply=true score=700 lines=4 active=3 over=false
+[08:37:49] [VSCode] [Client] [Info] [00:19] [P4] 对手盘 快照#50 已落格数=41 tag=AI-P3
+[08:37:49] [VSCode] [Client] [Info] [00:19] [P3][Client/GS] AI快照#=50 Apply=true score=700 lines=4 active=5 over=false
+[08:37:49] [VSCode] [Client] [Info] [00:19] [P4] 对手盘 快照#55 已落格数=49 tag=AI-P3
+[08:37:49] [VSCode] [Client] [Info] [00:19] [P3][Client/GS] AI快照#=55 Apply=true score=700 lines=4 active=7 over=false
+[08:37:49] [VSCode] [Client] [Info] [00:19] [GarbageFxClient][DIAG] travel done expect=(267.0,167.4,91.7) actual=267.0,167.4,91.7
+[08:37:50] [VSCode] [Client] [Info] [00:20] [P4] 对手盘 快照#60 已落格数=61 tag=AI-P3
+[08:37:50] [VSCode] [Client] [Info] [00:20] [P3][Client/GS] AI快照#=60 Apply=true score=700 lines=4 active=4 over=false
+[08:37:51] [VSCode] [Client] [Info] [00:21] [P4] 对手盘 快照#65 已落格数=69 tag=AI-P3
+[08:37:51] [VSCode] [Client] [Info] [00:21] [P3][Client/GS] AI快照#=65 Apply=true score=700 lines=4 active=3 over=false
+[08:37:51] [VSCode] [Client] [Info] [00:21] [P4] 输入累计=5 最近动作=move
+[08:37:51] [VSCode] [Client] [Info] [00:21] [P4] 对手盘 快照#70 已落格数=78 tag=AI-P3
+[08:37:51] [VSCode] [Client] [Info] [00:21] [P3][Client/GS] AI快照#=70 Apply=true score=700 lines=4 active=nil over=false
+[08:37:51] [VSCode] [Client] [Info] [00:21] [ClearFxClient] spawnFx tag=横行 row=19 blast=false key=46_ActorPreset_1064057379 AssetRef取到=true AssetRef表=true
+[08:37:51] [VSCode] [Client] [Info] [00:21] [ClearFxClient] 横行 row=19 blast=false 已生成 setOk=true pos=(283.0,148.6,92.7) key=46_ActorPreset_1064057379
+[08:37:52] [VSCode] [Server] [Info] [00:22] [DIAG][clearLines] cleared=1 fullRows={19} blast=
+[08:37:52] [VSCode] [Server] [Info] [00:22] [Fx][Server/GS] 广播 P7_ClearFx fromKey=0 seat=0 rows=1 blastRows=0 blastCols=0
+[08:37:52] [VSCode] [Server] [Info] [00:22] [Popup][Server/GS] 飘字 seat=0 +150 combo=1 显示=true
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] lockPaused→doClear cleared=1 clearing=true
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] showRows 等待=6步 特效=0.5s 坍塌等待=0.6s
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] clearing 展示满行消失 left=5
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] clearing 展示满行消失 left=4
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] clearing 展示满行消失 left=3
+[08:37:52] [VSCode] [Client] [Info] [00:22] [P4] 对手盘 快照#75 已落格数=68 tag=AI-P3
+[08:37:52] [VSCode] [Client] [Info] [00:22] [P3][Client/GS] AI快照#=75 Apply=true score=850 lines=5 active=nil over=false
+[08:37:52] [VSCode] [Server] [Info] [00:22] [ClearDbg][AI] clearing 展示满行消失 left=2
+[08:37:52] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 展示满行消失 left=1
+[08:37:52] [VSCode] [Server] [Info] [00:23] [DIAG][collapse done] blast=0 cols=X................... XXXXXX.............. XXXXXX.............. XXXXXX.............. XXXXXXXXXX.......... XXXXXXXXXX.......... XXXXXXXX............ XXXXXXX............. .XXXXXX............. XXXXXXXX............
+[08:37:52] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 已坍塌，等待出块
+[08:37:52] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 展示坍塌 left=2
+[08:37:52] [VSCode] [Client] [Info] [00:22] [Versus][Client] 收到 kind=garbage n=1 from=0 selfKey=3527291448
+[08:37:52] [VSCode] [Client] [Info] [00:22] [GarbageFxClient][DIAG] 初始定位 setOk=true expect=(283.0,157.6,92.7) actual=283.0,157.6,92.7
+[08:37:52] [VSCode] [Client] [Info] [00:22] [GarbageFxClient] 拖尾已生成 from=(283.0,157.6,92.7) to=(267.0,167.4,91.7) travel=1.2 dur=1.6
+[08:37:52] [VSCode] [Client] [Info] [00:22] [Versus][Client] 收到 kind=rockfall n=8 from=0 selfKey=3527291448
+[08:37:52] [VSCode] [Client] [Info] [00:22] [P4] 对手盘 快照#80 已落格数=68 tag=AI-P3
+[08:37:52] [VSCode] [Client] [Info] [00:22] [P3][Client/GS] AI快照#=80 Apply=true score=850 lines=5 active=6 over=false
+[08:37:52] [VSCode] [Client] [Info] [00:22] [GarbageFxClient][DIAG] first tick t=0.03 setOk=true expect=(282.6,157.8,92.7) actual=282.6,157.8,92.7
+[08:37:53] [VSCode] [Client] [Info] [00:23] [ClientUI][TRACE] ShowForce id=23643899521674335(StoneImg) visible=true frame=2
+[08:37:53] [VSCode] [Client] [Info] [00:23] [ClientUI][Hint] 显示 StoneImg → 1 控件
+[08:37:53] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 展示坍塌 left=1
+[08:37:53] [VSCode] [Server] [Info] [00:23] [Versus][AI] 扔垃圾给真人 +1 行
+[08:37:53] [VSCode] [Server] [Info] [00:23] [Rockfall][AI] 消除落石块 1 个 → 上报真人
+[08:37:53] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 出块完成 active=true
+[08:37:53] [VSCode] [Client] [Info] [00:23] [P4] 对手盘 快照#85 已落格数=80 tag=AI-P3
+[08:37:53] [VSCode] [Client] [Info] [00:23] [P3][Client/GS] AI快照#=85 Apply=true score=850 lines=5 active=4 over=false
+[08:37:53] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 展示坍塌 left=1
+[08:37:53] [VSCode] [Server] [Info] [00:23] [Versus][AI] 扔垃圾给真人 +1 行
+[08:37:53] [VSCode] [Server] [Info] [00:23] [Rockfall][AI] 消除落石块 1 个 → 上报真人
+[08:37:53] [VSCode] [Server] [Info] [00:23] [ClearDbg][AI] clearing 出块完成 active=true
+[08:37:53] [VSCode] [Client] [Info] [00:24] [P4] 对手盘 快照#90 已落格数=88 tag=AI-P3
+[08:37:53] [VSCode] [Client] [Info] [00:24] [P3][Client/GS] AI快照#=90 Apply=true score=850 lines=5 active=7 over=false
+[08:37:54] [VSCode] [Client] [Info] [00:24] [GarbageFxClient][DIAG] travel done expect=(267.0,167.4,91.7) actual=267.0,167.4,91.7
+[08:37:54] [VSCode] [Client] [Info] [00:24] [P4] 对手盘 快照#95 已落格数=100 tag=AI-P3
+[08:37:54] [VSCode] [Client] [Info] [00:24] [P3][Client/GS] AI快照#=95 Apply=true score=850 lines=5 active=4 over=false
+[08:37:54] [VSCode] [Client] [Info] [00:24] [Hint] 到期清除 StoneImg (1.7s)
+[08:37:54] [VSCode] [Client] [Info] [00:24] [ClientUI][TRACE] HideForce id=23643899521674335(StoneImg) visible=false frame=2
+[08:37:54] [VSCode] [Client] [Info] [00:25] [P4] 对手盘 快照#100 已落格数=108 tag=AI-P3
+[08:37:54] [VSCode] [Client] [Info] [00:25] [P3][Client/GS] AI快照#=100 Apply=true score=850 lines=5 active=2 over=false
+[08:37:55] [VSCode] [Client] [Info] [00:25] [Tetris][Rockfall] 进入落石状态 board=nil 本轮石头数=8 剩余轮次=0
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClearFxClient] spawnFx tag=横行 row=19 blast=false key=46_ActorPreset_1064057379 AssetRef取到=true AssetRef表=true
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClearFxClient] 横行 row=19 blast=false 已生成 setOk=true pos=(283.0,148.6,92.7) key=46_ActorPreset_1064057379
+[08:37:55] [VSCode] [Client] [Info] [00:25] [P4] 对手盘 快照#105 已落格数=103 tag=AI-P3
+[08:37:55] [VSCode] [Client] [Info] [00:25] [P3][Client/GS] AI快照#=105 Apply=true score=1000 lines=6 active=nil over=false
+[08:37:55] [VSCode] [Server] [Info] [00:26] [DIAG][clearLines] cleared=1 fullRows={19} blast=
+[08:37:55] [VSCode] [Server] [Info] [00:26] [Fx][Server/GS] 广播 P7_ClearFx fromKey=0 seat=0 rows=1 blastRows=0 blastCols=0
+[08:37:55] [VSCode] [Server] [Info] [00:26] [Popup][Server/GS] 飘字 seat=0 +150 combo=1 显示=true
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] lockPaused→doClear cleared=1 clearing=true
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] showRows 等待=6步 特效=0.5s 坍塌等待=0.6s
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=5
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643901052682011(GarbageHint[1].Recv.base) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643898075956766(GarbageHint[1].Recv.num) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643901080731614(GarbageHint[2].Recv.base) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643901473887207(GarbageHint[2].Recv.num) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643900563538121(GarbageHint[3].Recv.base) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [ClientUI][TRACE] HideForce id=23643901376145582(GarbageHint[3].Recv.num) visible=false frame=2
+[08:37:55] [VSCode] [Client] [Info] [00:25] [Hint] 收垃圾 Recv 提示隐藏（垃圾已升起）
+[08:37:55] [VSCode] [Server] [Info] [00:26] [DIAG][clearLines] cleared=1 fullRows={19} blast=
+[08:37:55] [VSCode] [Server] [Info] [00:26] [Fx][Server/GS] 广播 P7_ClearFx fromKey=0 seat=0 rows=1 blastRows=0 blastCols=0
+[08:37:55] [VSCode] [Server] [Info] [00:26] [Popup][Server/GS] 飘字 seat=0 +150 combo=1 显示=true
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] lockPaused→doClear cleared=1 clearing=true
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] showRows 等待=6步 特效=0.5s 坍塌等待=0.6s
+[08:37:55] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=5
+[08:37:56] [VSCode] [Client] [Info] [00:26] [P4] 对手盘 快照#110 已落格数=103 tag=AI-P3
+[08:37:56] [VSCode] [Client] [Info] [00:26] [P3][Client/GS] AI快照#=110 Apply=true score=1000 lines=6 active=nil over=false
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=4
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=3
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=2
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示满行消失 left=1
+[08:37:56] [VSCode] [Server] [Info] [00:26] [DIAG][collapse done] blast=0 cols=X................... XXXXX............... XXXXXXXXXX.......... XXXXXXXXXXXXX....... XXXXXXXXX.XXXX...... XXXXXXXXXXXXXX...... XXXXXXXXXXXX........ XXXXXXXXXXXXX....... .XXXXXXXXXXX........ XXXXXXXXXXX.........
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 已坍塌，等待出块
+[08:37:56] [VSCode] [Client] [Info] [00:26] [Versus][Client] 收到 kind=garbage n=1 from=0 selfKey=3527291448
+[08:37:56] [VSCode] [Client] [Info] [00:26] [GarbageFxClient][DIAG] 初始定位 setOk=true expect=(283.0,157.6,92.7) actual=283.0,157.6,92.7
+[08:37:56] [VSCode] [Client] [Info] [00:26] [GarbageFxClient] 拖尾已生成 from=(283.0,157.6,92.7) to=(267.0,167.4,91.7) travel=1.2 dur=1.6
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] HideForce id=23643901052682011(GarbageHint[1].Recv.base) visible=false frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] HideForce id=23643898075956766(GarbageHint[1].Recv.num) visible=false frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] HideForce id=23643900563538121(GarbageHint[3].Recv.base) visible=false frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] HideForce id=23643901376145582(GarbageHint[3].Recv.num) visible=false frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] ShowForce id=23643901080731614(GarbageHint[2].Recv.base) visible=true frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [ClientUI][TRACE] ShowForce id=23643901473887207(GarbageHint[2].Recv.num) visible=true frame=2
+[08:37:56] [VSCode] [Client] [Info] [00:26] [Hint] 收垃圾 Recv 提示 +1 行
+[08:37:56] [VSCode] [Client] [Info] [00:26] [GarbageFxClient][DIAG] first tick t=0.03 setOk=true expect=(282.6,157.8,92.7) actual=282.6,157.8,92.7
+[08:37:56] [VSCode] [Server] [Info] [00:26] [ClearDbg][AI] clearing 展示坍塌 left=2
+[08:37:56] [VSCode] [Server] [Info] [00:27] [ClearDbg][AI] clearing 展示坍塌 left=1
+[08:37:56] [VSCode] [Server] [Info] [00:27] [Versus][AI] 扔垃圾给真人 +1 行
+[08:37:56] [VSCode] [Server] [Info] [00:27] [ClearDbg][AI] clearing 出块完成 active=true
+[08:37:56] [VSCode] [Server] [Info] [00:27] [Skill][AI] 释放技能 key=SK02 tier=hard
+[08:37:56] [VSCode] [Client] [Info] [00:26] [P4] 对手盘 快照#115 已落格数=89 tag=AI-P3
+[08:37:56] [VSCode] [Client] [Info] [00:26] [P3][Client/GS] AI快照#=115 Apply=true score=1000 lines=6 active=3 over=false
+[08:37:57] [VSCode] [Client] [Info] [00:27] [P4] 对手盘 快照#120 已落格数=101 tag=AI-P3
+[08:37:57] [VSCode] [Client] [Info] [00:27] [P3][Client/GS] AI快照#=120 Apply=true score=1000 lines=6 active=4 over=false
+[08:37:57] [VSCode] [Client] [Info] [00:27] [P4] 对手盘 快照#125 已落格数=109 tag=AI-P3
+[08:37:57] [VSCode] [Client] [Info] [00:27] [P3][Client/GS] AI快照#=125 Apply=true score=1000 lines=6 active=5 over=false
+[08:37:57] [VSCode] [Client] [Info] [00:27] [GarbageFxClient][DIAG] travel done expect=(267.0,167.4,91.7) actual=267.0,167.4,91.7
+[08:37:58] [VSCode] [Client] [Info] [00:28] [P4] 对手盘 快照#130 已落格数=121 tag=AI-P3
+[08:37:58] [VSCode] [Client] [Info] [00:28] [P3][Client/GS] AI快照#=130 Apply=true score=1000 lines=6 active=2 over=false
+[08:37:58] [VSCode] [Client] [Info] [00:29] [P4] 对手盘 快照#135 已落格数=129 tag=AI-P3
+[08:37:58] [VSCode] [Client] [Info] [00:29] [P3][Client/GS] AI快照#=135 Apply=true score=1000 lines=6 active=5 over=false
+[08:37:58] [VSCode] [Client] [Info] [00:29] [DIAG][clearLines] cleared=1 fullRows={13} blast=
+[08:37:58] [VSCode] [Client] [Info] [00:29] [DIAG][collapse done] blast=0 cols=XXXXXXXXXXX......... XXXXXXXXXXX......... XXXXXXXXXXX......... .......XXXX......... XXXXXXXXXX.......... XXXXXXXXXXX......... XXXXXXXXXXX......... XXXXXXX............. XXXXXXXXXXX......... XXXXXXXXXX..........
+[08:37:59] [VSCode] [Client] [Info] [00:29] [ClearFxClient] spawnFx tag=横行 row=20 blast=true key=46_ActorPreset_719361273 AssetRef取到=true AssetRef表=true
+[08:37:59] [VSCode] [Client] [Info] [00:29] [ClearFxClient] 横行 row=20 blast=true 已生成 setOk=true pos=(283.0,155.6,91.7) key=46_ActorPreset_719361273
+[08:37:59] [VSCode] [Client] [Info] [00:29] [ClearFxClient] spawnFx tag=竖版光束 col=1 key=46_ActorPreset_719361273 AssetRef取到=true AssetRef表=true
+[08:37:59] [VSCode] [Client] [Info] [00:29] [ClearFxClient] 竖版光束 col=1 已生成 setOk=true pos=(283.0,154.6,91.7) key=46_ActorPreset_719361273
+[08:37:59] [VSCode] [Client] [Info] [00:29] [P4] 对手盘 快照#140 已落格数=124 tag=AI-P3
+[08:37:59] [VSCode] [Client] [Info] [00:29] [P3][Client/GS] AI快照#=140 Apply=true score=1150 lines=7 active=nil over=false
+[08:37:59] [VSCode] [Server] [Info] [00:30] [DIAG][clearLines] cleared=1 fullRows={20} blast=(20,1)
+[08:37:59] [VSCode] [Server] [Info] [00:30] [Fx][Server/GS] 广播 P7_ClearFx fromKey=0 seat=0 rows=1 blastRows=1 blastCols=1
+[08:37:59] [VSCode] [Server] [Info] [00:30] [Popup][Server/GS] 飘字 seat=0 +150 combo=1 显示=true
+[08:37:59] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] lockPaused→doClear cleared=1 clearing=true
+[08:37:59] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] showRows 等待=9步 特效=1.0s 坍塌等待=0.88s
+[08:37:59] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=8
+[08:37:59] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=7
+[08:37:59] [VSCode] [Client] [Info] [00:30] [Rockfall] 落石结束，恢复正常下落
+[08:38:00] [VSCode] [Client] [Info] [00:30] [P4] 对手盘 快照#145 已落格数=124 tag=AI-P3
+[08:38:00] [VSCode] [Client] [Info] [00:30] [P3][Client/GS] AI快照#=145 Apply=true score=1150 lines=7 active=nil over=false
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=6
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=5
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=4
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=3
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ClearDbg][AI] clearing 展示满行消失 left=2
+[08:38:00] [VSCode] [Server] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Server] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Server] [Info] [00:30] [WoWGameMain]_OnDestroy
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ServerGameMain]OnRoundEnd
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ServerGameMain]OnGameEnd
+[08:38:00] [VSCode] [Server] [Info] [00:30] [ServerGameMain]OnDestroy
+[08:38:00] [VSCode] [Server] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:20000 Seq:10000000
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] WoWActor OnReceiveEndPlay
+[08:38:00] [VSCode] [Client] [Info] [00:30] [WoWGameMain]_OnDestroy
+[08:38:00] [VSCode] [Client] [Info] [00:30] [ClientGameMain]OnRoundEnd
+[08:38:00] [VSCode] [Client] [Info] [00:30] [P4] 停止，输入与 Renderer 已释放
+[08:38:00] [VSCode] [Client] [Info] [00:30] [ClientGameMain]OnGameEnd
+[08:38:00] [VSCode] [Client] [Info] [00:30] [ClientGameMain]OnDestroy
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:20000 Seq:10000000
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000035
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000036
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000037
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000038
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000039
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120001 Seq:10000040
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000041
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000042
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000043
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000044
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000045
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120002 Seq:10000046
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000001
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000002
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000003
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000004
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000005
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000006
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000007
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000008
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000009
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000010
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000011
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000012
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000013
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000014
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000015
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000016
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000017
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000018
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000019
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000020
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000021
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000022
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000023
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000024
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000025
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000026
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000027
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000029
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000030
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000031
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000032
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000033
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:120000 Seq:10000034
+[08:38:00] [VSCode] [Client] [Info] [00:30] [SandboxRcMain] VP_RemoveEvent EventID:10000 Seq:10000028

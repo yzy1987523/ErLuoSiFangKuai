@@ -88,6 +88,8 @@ function ClientUI:new(host, ps, deps)
     o._hintShown = {}         -- hint name -> true（当前已显示，供 diff 避免每帧写）
     o._lastComboSeq = 0       -- 上次处理的消行序号（边沿检测）
     o._comboHideTimer = nil   -- Combo 图隐藏定时器（连消刷新窗口）
+    o._noRotateVictimShowing = false -- SK01 被限制方 victim 图当前显示状态（本地盘驱动）
+    o._noRotateCastShowing = false   -- SK01 施法方 caster 图当前显示状态（跨端回执驱动）
     o._lastEnergyPct = nil    -- 能量条上次写入值（避免每帧写进度条）
     o._lastReady = nil        -- 技能就绪图上次状态
     -- 【诊断】登记准备界面控件，追踪每次显隐写入（确认"开始显示→后来隐藏"由哪处触发）
@@ -935,6 +937,7 @@ function ClientUI:UpdateHUD(state, opponentScore)
     self:_syncSkillIcon()
     self:_syncTransientHints(state.hintImages)
     self:_syncGarbageHints(state)
+    self:_syncNoRotateHints(state)
 end
 
 -- [局内技能 icon] 把游戏界面内的 icon 控件换成玩家所选技能的图标。
@@ -1042,7 +1045,7 @@ function ClientUI:_syncTransientHints(hints)
         ChargeItemImg = { U.ChargeItemImg },
         StoneImg      = { U.StoneImg },
         ShiftImg      = { U.ShiftImg1, U.ShiftImg2 },
-        NoRotateImg   = { SK01.rotLockCasterImg, SK01.rotLockVictimImg },
+        -- [SK01] NoRotateImg 已从定时 hint 通道移除，改由 _syncNoRotateHints 按 Board 落地状态驱动
         FlipImg       = { SK08.indicator, SK08.flipVictimImgs[1], SK08.flipVictimImgs[2], SK08.flipVictimImgs[3] },
         S07Indicator  = { SK07.cdIndicator },
         AttackBuffImg = { SK06.attackBuffImg },
@@ -1202,6 +1205,34 @@ function ClientUI:_syncGarbageHints(state)
         self._sendShowing = false
     end
     self._sendCount = sent
+end
+
+-- [SK01 限制旋转] 双向提示图，两端各显示一张、各自独立驱动：
+--   victim 图（rotLockVictimImg）= 被限制方本机，本地盘 rotateLockRequester 在场（spawn→落地）驱动；
+--   caster 图（rotLockCasterImg）= 施法方本机，收到被限制方 noRotateStart/Landed 回执驱动。
+-- 不用定时：限制时长取决于方块下落/落地时机，定时会在限制结束前提前隐藏（用户反馈的问题）。
+function ClientUI:_syncNoRotateHints(state)
+    local SK01 = (Config.Skills or {}).SK01 or {}
+    -- 被限制方 victim 图
+    local wantVictim = state.pendingNoRotate == true
+    if wantVictim ~= self._noRotateVictimShowing then
+        self._noRotateVictimShowing = wantVictim
+        local id = SK01.rotLockVictimImg
+        if id then
+            if wantVictim then self:ShowForce(id) else self:HideForce(id) end
+        end
+        print("[Hint] SK01 victim图(被限制方) " .. (wantVictim and "显示(被锁块在场)" or "隐藏(被锁块已落地)"))
+    end
+    -- 施法方 caster 图
+    local wantCast = state.castNoRotate == true
+    if wantCast ~= self._noRotateCastShowing then
+        self._noRotateCastShowing = wantCast
+        local id = SK01.rotLockCasterImg
+        if id then
+            if wantCast then self:ShowForce(id) else self:HideForce(id) end
+        end
+        print("[Hint] SK01 caster图(施法方) " .. (wantCast and "显示(收到Start回执)" or "隐藏(收到Landed回执)"))
+    end
 end
 
 -- ===== 结算（显示双方分数+胜者；ExitBtn 语义=重置） =====

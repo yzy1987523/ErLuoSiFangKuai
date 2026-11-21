@@ -125,8 +125,8 @@ function TetrisClientBattle:OnVersusEvent(kind, n, fromKey, payload)
             GarbageFxClient.Play(self.host, self.oppRenderer, self.localRenderer, payload)
         end)
     end
-    if kind == "swapLanded" then
-        -- 回执：我施加的 SK08 已在对手盘落地 → 解我方 CD
+    if kind == "swapLanded" or kind == "noRotateStart" or kind == "noRotateLanded" then
+        -- 回执：SK08 落地解 CD / SK01 被锁块 spawn、落地驱动施法方 caster 图
         pcall(function() self.localGame:OnVersusFeedback(kind, from) end)
     else
         pcall(function() self.localGame:ApplyVersusEffect(kind, n, from) end)

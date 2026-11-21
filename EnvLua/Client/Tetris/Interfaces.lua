@@ -36,12 +36,13 @@ Interfaces.RenderState = {
 ---@field garbageSent number        -- 我方已发出、尚未在对手盘升起的垃圾行数（>0 显示 Send 图）
 ---@field lang number              -- 1=zh 2=en 3=ar
 ---@field pendingSwap boolean      -- SK08 受害者左右对调中（UI 轮询显示 3 图）
----@field pendingNoRotate boolean  -- SK01 受害者禁止转动中
+---@field pendingNoRotate boolean  -- SK01 被限制方本机禁止转动中（victim 图）
+---@field castNoRotate boolean     -- SK01 施法方本机限制生效中（caster 图，跨端回执驱动）
 Interfaces.UIState = {
     score = 0, lines = 0, level = 1, combo = 0, comboSeq = 0, clearRows = 0,
     skillPower = 0, skillCd = {}, opponentScore = 0,
     hintImages = {}, garbageRecv = 0, garbageSent = 0, lang = 2,
-    pendingSwap = false, pendingNoRotate = false,
+    pendingSwap = false, pendingNoRotate = false, castNoRotate = false,
 }
 
 --- 输入层输出：Input 把引擎事件翻译成这个动作，交给编排层。
@@ -69,7 +70,7 @@ function Interfaces.NewRenderState() return {
 function Interfaces.NewUIState() return {
     score = 0, lines = 0, level = 1, combo = 0, comboSeq = 0, clearRows = 0, skillPower = 0,
     skillCd = {}, opponentScore = 0, hintImages = {}, garbageRecv = 0, garbageSent = 0, lang = 2,
-    pendingSwap = false, pendingNoRotate = false,
+    pendingSwap = false, pendingNoRotate = false, castNoRotate = false,
 } end
 function Interfaces.NewVersusEvent(kind, n, fromKey, payload) return {
     kind = kind, n = n, fromKey = fromKey, payload = payload,

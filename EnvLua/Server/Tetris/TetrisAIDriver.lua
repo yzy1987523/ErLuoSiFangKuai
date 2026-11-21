@@ -56,6 +56,7 @@ function TetrisAIDriver:Start()
     self.board:spawn()
     self.running = true
     self.stepCount = 0
+    self._prevRotateLockActive = nil   -- [SK01] 重开时重置锁定边沿基准
     print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag))
     self:_schedule()
 end
@@ -344,6 +345,21 @@ function TetrisAIDriver:_step()
     end
 
     self.stepCount = self.stepCount + 1
+
+    -- [SK01 单人桥接回执] AI 盘被锁块 spawn（rotateLockRequester 置位）/落地（清空）边沿 →
+    -- 向真人（施法方）广播 noRotateStart/Landed，驱动其 caster 图。双人对战无 AI driver，不受影响。
+    local nr = (b.rotateLockRequester ~= nil)
+    if self._prevRotateLockActive ~= nil and nr ~= self._prevRotateLockActive then
+        local gs = Game:GetGameState()
+        if gs then
+            pcall(function()
+                gs:CallClientFunctionMulticast("P5_VersusEvent", nr and "noRotateStart" or "noRotateLanded", 0, 0, nil)
+            end)
+        end
+        print("[SK01][AIDriver] 回执 " .. (nr and "noRotateStart(被锁块spawn)" or "noRotateLanded(被锁块落地)"))
+    end
+    self._prevRotateLockActive = nr
+
     -- 每步发快照：客户端能看到 active.y 逐格递增的下落过程
     if b.isGameOver or self.snapshotEvery <= 1 or self.stepCount % self.snapshotEvery == 0 then
         self:_broadcastSnapshot()

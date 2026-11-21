@@ -1446,7 +1446,16 @@ function ClassicGameState:P5_VersusEvent(kind, n, fromKey, payload)
         end
         print("[Versus][Server/GS] 单人桥接：真人→AI 注入垃圾 +" .. tostring(cnt) .. " 行")
     elseif kind == "noRotate" then
-        pcall(function() drv.board.noRotateNext = (drv.board.noRotateNext or 0) + cnt end)
+        pcall(function()
+            drv.board.noRotateNext = (drv.board.noRotateNext or 0) + cnt
+            -- [SK01 单人桥接] 补一个 stub requester，让 AI 盘 spawn 被锁块时 rotateLockRequester 能置位，
+            -- AI driver 据此检测 spawn/落地边沿，向真人（施法方）发 noRotateStart/Landed 回执驱动 caster 图。
+            drv.board.pendingRotateLockRequester = {
+                isAI = true,
+                GetPlayerState = function() return nil end,
+                ShowRotationRestrictCasterUI = function() end,
+            }
+        end)
     elseif kind == "swap" then
         pcall(function() drv.board.swapRequested = true; drv.board.pendingSwapNext = true end)
         -- AI 块的 swapLanded 回执：真人需要解 SK08 CD；AI 落地后由 driver 侧发（简化：定时回执）
