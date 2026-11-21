@@ -183,7 +183,9 @@ function ClientGame:ApplyVersusEffect(kind, n, fromKey)
         b.swapRequested = true
         b.pendingSwapRequester = self:_makeRequesterStub()
         self._swapFromKey = fromKey or 0   -- 记录施法方，落地后回执 swapLanded 解其 CD
-        self:_hint("FlipImg", 1.7)
+        -- [SK08 flipVictim 图] 不再用 _hint("FlipImg",1.7) 定时隐藏：被翻转块在场时间取决于落地时机。
+        -- flipVictimImgs 由 BuildUIState 的 pendingSwap（= b.swapLrRequester 在场）驱动，落地才隐藏。
+        print("[SK08] 收到 swap 减益（flipVictim 图由被翻转块落地状态驱动）")
     elseif kind == "garbage" then
         b:addGarbage(n or 0)
         -- 收垃圾提示改由状态驱动的图片系统（garbageRecv → _syncGarbageHints）负责，
@@ -646,7 +648,9 @@ function ClientGame:BuildUIState()
     -- [垃圾提示] RECV=我盘待注入行数；SEND=我方已发出待落地行数
     us.garbageRecv = b.pendingGarbage or 0
     us.garbageSent = self.garbageSent or 0
-    us.pendingSwap = b.swapLrRequesterKey ~= nil or b.pendingSwapNext == true
+    -- [SK08 flipVictim 图] 被翻转方本地盘：swapLrRequester（被翻转块 spawn 时置位、落地 lockPiece 时清空）
+    -- 表示"左右互换进行中"，驱动本机 flipVictimImgs（落地才隐藏）。旧字段 swapLrRequesterKey 不存在，恒 nil。
+    us.pendingSwap = b.swapLrRequester ~= nil
     -- [SK01 victim 图] 被限制方本地盘：rotateLockRequester（spawn 被锁块时置位、落地 lockPiece 时清空）
     -- 表示"我被限制进行中"，驱动本机 rotLockVictimImg。旧字段名 rotateLockRequesterKey 不存在，恒 nil。
     us.pendingNoRotate = b.rotateLockRequester ~= nil

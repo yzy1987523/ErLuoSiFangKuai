@@ -90,6 +90,7 @@ function ClientUI:new(host, ps, deps)
     o._comboHideTimer = nil   -- Combo 图隐藏定时器（连消刷新窗口）
     o._noRotateVictimShowing = false -- SK01 被限制方 victim 图当前显示状态（本地盘驱动）
     o._noRotateCastShowing = false   -- SK01 施法方 caster 图当前显示状态（跨端回执驱动）
+    o._flipVictimShowing = false     -- SK08 被翻转方 flipVictimImgs 当前显示状态（本地盘驱动）
     o._lastEnergyPct = nil    -- 能量条上次写入值（避免每帧写进度条）
     o._lastReady = nil        -- 技能就绪图上次状态
     -- 【诊断】登记准备界面控件，追踪每次显隐写入（确认"开始显示→后来隐藏"由哪处触发）
@@ -268,6 +269,11 @@ function ClientUI:_hideTransientHints()
         { Config.Skills and Config.Skills.SK01 and Config.Skills.SK01.rotLockVictimImg, "SK01.rotLockVictimImg" },
         { Config.Skills and Config.Skills.SK07 and Config.Skills.SK07.cdIndicator, "SK07.cdIndicator" },
     }
+    -- SK08 被翻转方 3 图：同样属于"触发才显示"的临时图，开局必须强制隐藏
+    local sk8 = Config.Skills and Config.Skills.SK08 or {}
+    for i, id in ipairs(sk8.flipVictimImgs or {}) do
+        named[#named + 1] = { id, "SK08.flipVictimImgs[" .. i .. "]" }
+    end
     -- GarbageHint 多语言 12 组件（底图 base + 数字 num，zh/en/ar × Send/Recv）
     local G = Config.GarbageHint or {}
     for li, lang in pairs(G.Components or {}) do
@@ -938,6 +944,7 @@ function ClientUI:UpdateHUD(state, opponentScore)
     self:_syncTransientHints(state.hintImages)
     self:_syncGarbageHints(state)
     self:_syncNoRotateHints(state)
+    self:_syncFlipVictimHints(state)
 end
 
 -- [局内技能 icon] 把游戏界面内的 icon 控件换成玩家所选技能的图标。
@@ -1046,7 +1053,9 @@ function ClientUI:_syncTransientHints(hints)
         StoneImg      = { U.StoneImg },
         ShiftImg      = { U.ShiftImg1, U.ShiftImg2 },
         -- [SK01] NoRotateImg 已从定时 hint 通道移除，改由 _syncNoRotateHints 按 Board 落地状态驱动
-        FlipImg       = { SK08.indicator, SK08.flipVictimImgs[1], SK08.flipVictimImgs[2], SK08.flipVictimImgs[3] },
+        -- [SK08] flipVictimImgs 已从定时 hint 通道移除，改由 _syncFlipVictimHints 按 Board 落地状态驱动；
+        -- indicator（施法方指示器）暂留定时通道（历史行为，本次不动）
+        FlipImg       = { SK08.indicator },
         S07Indicator  = { SK07.cdIndicator },
         AttackBuffImg = { SK06.attackBuffImg },
     }
@@ -1233,6 +1242,23 @@ function ClientUI:_syncNoRotateHints(state)
         end
         print("[Hint] SK01 caster图(施法方) " .. (wantCast and "显示(收到Start回执)" or "隐藏(收到Landed回执)"))
     end
+end
+
+-- [SK08 左右互换] 被翻转方 flipVictimImgs（3 张效果图）：本机被翻转块在场时显示、落地时隐藏。
+-- 由 Board 的 swapLrRequester（spawn 置位、落地 lockPiece 清空）驱动，不用定时。
+function ClientUI:_syncFlipVictimHints(state)
+    local want = state.pendingSwap == true
+    if want == self._flipVictimShowing then return end  -- 边沿检测，避免每帧写控件
+    self._flipVictimShowing = want
+    local SK08 = (Config.Skills or {}).SK08 or {}
+    local imgs = SK08.flipVictimImgs or {}
+    for _, id in ipairs(imgs) do
+        if id then
+            if want then self:ShowForce(id) else self:HideForce(id) end
+        end
+    end
+    print("[Hint] SK08 flipVictim图(被翻转方) " .. (want and "显示(被翻转块在场)" or "隐藏(被翻转块已落地)") ..
+        " 控件数=" .. tostring(#imgs))
 end
 
 -- ===== 结算（显示双方分数+胜者；ExitBtn 语义=重置） =====
