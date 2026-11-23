@@ -41,6 +41,9 @@ function TetrisClientBattle:new(host)
     o.selectedSkill = nil
     -- [音效] 由 TetrisClient 注入的 AudioManager 实例，传给 ClientGame
     o.audio = nil
+    -- [PieceQueue] 由 TetrisClient 注入的服务端统一序列（nil=回退本地随机）
+    o.pieceQueue = nil
+    o.pieceQueueLen = 0         -- 跨端 table 不可 #，长度显式传入
     -- [P7] 盘面基底 + 下落门控：必须「基底已到」且「loading 已隐藏」才开始下落
     o._boardReady = false
     o._loadingHidden = false
@@ -250,7 +253,11 @@ function TetrisClientBattle:Start()
         if ps and ps.GetPlayerKey then self.selfKey = ps:GetPlayerKey() or 0 end
     end)
 
-    local board = Board:new()
+    -- [PieceQueue] 从源头注入服务端统一序列：reset 内 fillQueue+spawn 取到的首块=序列[1]，
+    -- 双方/AI 按各自游标消费，同一序号落同一种方块（Hold 多吃一块导致的错位按既定语义接受）。
+    local board = Board:new(self.pieceQueue, self.pieceQueueLen)
+    print("[PQ][Battle] 本地盘建板 len=" .. tostring(self.pieceQueueLen or 0) ..
+        " 首块=" .. tostring(board.active and board.active.type))
     -- [落石修复] 注入精简 game 桩：Board:beginRockfallClear 需要 self.game 才走"特效+延迟清除+坍塌"正常路径；
     -- 客户端纪律不设完整 game（避免其它回调副作用），这里只暴露落石收尾必需的三个方法，
     -- 绑定到 localGame（在其构造后填充）。其余 Board 回调（PlayItemSound 等）保持 nil，pcall 下静默跳过。

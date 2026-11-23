@@ -25,6 +25,8 @@ function TetrisAIDriver:new(host, opts)
     o.host = host
     o.quality = opts.quality or 0.8
     o.tag = opts.tag or "AI"
+    -- [PieceQueue] 服务端统一序列（与真人同源）；nil=回退本地随机（老路径/队列未就绪）
+    o.pieceQueue = opts.pieceQueue or nil
     o.interval = opts.interval or 0.15        -- AI 决策/推进步长（秒）
     o.snapshotEvery = opts.snapshotEvery or 3 -- 每 N 步广播一次快照
     o.board = nil
@@ -50,14 +52,16 @@ end
 
 function TetrisAIDriver:Start()
     if self.running then return end
-    self.board = Board:new()
+    -- [PieceQueue] 从源头注入统一序列：Board:new 内 reset 已 fillQueue+spawn 出首块（序列[1]），
+    -- 不能再额外 spawn（原第 56 行已删），否则 AI 首块变序列[2]，与真人错开一位。
+    self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0)
     self.board.index = 1
     self.board.isAI = true
-    self.board:spawn()
     self.running = true
     self.stepCount = 0
     self._prevRotateLockActive = nil   -- [SK01] 重开时重置锁定边沿基准
-    print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag))
+    print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag) ..
+        " pieceQueue=" .. tostring(self.pieceQueue and #self.pieceQueue or 0))
     self:_schedule()
 end
 

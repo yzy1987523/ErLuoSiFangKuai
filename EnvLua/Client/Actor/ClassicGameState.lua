@@ -47,6 +47,37 @@ function ClassicGameState:P7_AllReady(gen)
     pcall(Client.Current.OnAllReady, Client.Current, gen)
 end
 
+-- ===== [PieceQueue] 服务端统一下发的 1000 长方块序号序列（双端/AI 各自独立游标消费）=====
+-- gen 与本局 AllReady 对齐；早于 TetrisClient 实例创建时缓存到模块表 PendingPieceQueue。
+function ClassicGameState:P7_PieceQueue(gen, len, payload)
+    -- [PQ] 跨端 table 是 sandbox userdata wrapper（# 与索引都会崩），服务端下发逗号分隔字符串，
+    -- 这里解析成【本地普通 table】再往下传（gmatch 在 Common 双端已验证可用）。
+    local expected = tonumber(len) or 0
+    local queue = nil
+    if type(payload) == "string" and expected > 0 then
+        queue = {}
+        for seg in payload:gmatch("[^,]+") do
+            local v = tonumber(seg)
+            if v then queue[#queue + 1] = v end
+        end
+    end
+    local n = queue and #queue or 0
+    print("[PQ][Client/GS] 收到序列 gen=" .. tostring(gen) .. " 期望=" .. tostring(expected) ..
+        " 解析=" .. tostring(n) .. (n == expected and "" or " [WARN]长度不符"))
+    if n ~= expected then queue = nil end   -- 解析失败 → 客户端回退本地随机，不崩
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC then return end
+    if Client.Current and Client.Current.OnPieceQueue then
+        pcall(Client.Current.OnPieceQueue, Client.Current, gen, n, queue)
+        Client.PendingPieceQueue = nil
+        Client.PendingPieceQueueLen = 0
+    else
+        Client.PendingPieceQueue = queue
+        Client.PendingPieceQueueLen = n
+        print("[PQ][Client/GS] TetrisClient 未创建，缓存到 Pending")
+    end
+end
+
 -- ===== P7：模式信息（服务端权威单/双人）→ 转给 TetrisClient 供 UI 分流 =====
 -- 参数扁平：isVersus(1/0)、playerCount（真人数）。可能早于 TetrisClient:Init 到达，故先缓存 Pending。
 function ClassicGameState:P7_ModeInfo(isVersus, playerCount)

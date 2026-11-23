@@ -48,8 +48,16 @@ local function makeCell(color, item)
 end
 
 -- ---------------- 构造 / 重置 ----------------
-function TetrisBoard:new()
+function TetrisBoard:new(externalQueue, externalQueueLen)
     local o = setmetatable({}, self)
+    -- [PieceQueue] 服务端统一下发的序号序列：必须在 reset 之前注入——
+    -- reset 内 fillQueue() 取 3 个 + spawn() 取 1 个并补 1 个，共 4 次 nextPieceType 都走同一游标，
+    -- 于是 active=序列[1]、nextQueue={序列[2],序列[3],序列[4]}，双方/AI 首块与预览天然对齐。
+    -- 不传参（影子盘/旧调用方）时 externalQueue=nil，行为与原来完全一致。
+    -- 【关键】跨端传来的 queue 是 sandbox userdata wrapper，不能 #（__len 会崩），长度必须显式传入。
+    o.externalQueue = externalQueue
+    o._extLen = tonumber(externalQueueLen) or 0
+    o._extCursor = 1
     o:reset()
     return o
 end
@@ -191,6 +199,17 @@ function TetrisBoard:refillItemBag()
 end
 
 function TetrisBoard:nextPieceType()
+    -- [PieceQueue] 服务端统一队列：按本盘独立游标依次取，走到末尾循环回 1。
+    -- 生成算法已在服务端 GenerateSequence 中跑过（同 nextPieceType 的 7-bag/道具袋逻辑），
+    -- 这里只消费序号，不再本地随机；未注入队列的 Board（影子盘/旧路径）保持原逻辑。
+    if self.externalQueue and (self._extLen or 0) > 0 then
+        local n = self._extLen
+        local idx = self._extCursor or 1
+        local t = self.externalQueue[idx]
+        self._extCursor = (idx % n) + 1
+        return t
+    end
+
     local icfg = TetrisConfig.Item
     -- 【调试】开启后本局第一个方块强制为指定道具（FirstItemType），便于单独测试某一种道具效果（绕过 warmup）
     if icfg and icfg.DebugFirstItem and not self._firstItemDone then

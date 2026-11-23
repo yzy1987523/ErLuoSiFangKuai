@@ -4,6 +4,9 @@ local ClassicGameState = {}
 
 local WoWClassicGameState = require("EnvLua.Core.WoWClassicGameState")
 local TetrisConfig = require("EnvLua.Common.Tetris.TetrisConfig")
+-- [PieceQueue] 服务端统一方块序号队列（1000 长，双端/AI 各自独立游标消费）
+local okPQ, TetrisPieceQueue = pcall(require, "EnvLua.Common.Tetris.TetrisPieceQueue")
+if not okPQ then TetrisPieceQueue = nil end
 -- [消行飘字] 3D Actor UI（ServerOnly 灌字）：复用旧 TetrisScorePopup 对象池
 local okPopup, TetrisScorePopup = pcall(require, "EnvLua.Server.Tetris.TetrisScorePopup")
 if not okPopup then TetrisScorePopup = nil end
@@ -640,6 +643,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P9_SaveSettings")       -- [P9] 保存语言/音量到存档
         self:RegisterServerFunction("P9_RequestSettings")    -- [P9] 开局读取语言/音量存档
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
+        self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
     end)
     print("[P0][Server/GS] RegisterServerFunction = " .. tostring(okReg) .. " " .. tostring(errReg))
 
@@ -780,6 +784,7 @@ function ClassicGameState:StartAI()
             quality = self._aiQuality or 0.8,
             skillKey = self._aiSkillKey,          -- AI 用与玩家相同的技能
             tag = "AI-P3", interval = 0.1, snapshotEvery = 1,
+            pieceQueue = self._pieceQueue,        -- [PieceQueue] 与真人同源序列；nil 时 AI 回退本地随机
         })
         self._p3Driver:Start()
         return self._p3Driver
@@ -1504,6 +1509,10 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
         -- 客户端 gen 落后 = 没收到上一次 AllReady（晚进入/广播漏收）→ 补发上一版广播，客户端 OnAllReady 幂等
         local lastGen = self._readyGen - 1
         pcall(function() self:CallClientFunctionMulticast("P7_AllReady", lastGen) end)
+        -- [PieceQueue] 漏收广播者往往也漏收队列，同 gen 补发一份（客户端幂等只取首次）
+        if self._pieceQueueStr then
+            pcall(function() self:CallClientFunctionMulticast("P7_PieceQueue", lastGen, #self._pieceQueue, self._pieceQueueStr) end)
+        end
         print("[P7][Ready][Server] 客户端 gen 落后(" .. tostring(g) .. "<" .. tostring(self._readyGen) ..
             ") 补发 AllReady gen=" .. tostring(lastGen) .. " playerKey=" .. tostring(key))
         return
@@ -1537,6 +1546,25 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
     if readyCount < need then return end   -- 还有人没就绪：等（WaitHint 由客户端维持显示）
 
     local sendGen = self._readyGen
+    -- [PieceQueue] 服务端统一生成 1000 长方块序号序列（单人/双人同流程），随 AllReady 一起下发；
+    -- 客户端按 gen 幂等接收，AI driver 也复用 self._pieceQueue，三方游标各自独立从 1 开始。
+    if TetrisPieceQueue then
+        local okGen, q = pcall(function() return TetrisPieceQueue.GenerateSequence(1000) end)
+        if okGen and type(q) == "table" and #q == 1000 then
+            self._pieceQueue = q
+            -- [PQ] 跨端 table 在客户端是 sandbox wrapper（# 与索引都会崩），
+            -- 故下发逗号分隔字符串，客户端解析成本地普通 table 再使用。
+            self._pieceQueueStr = table.concat(q, ",")
+            print("[PQ][Server/GS] 已生成并广播序列 gen=" .. tostring(sendGen) ..
+                " len=1000 head=" .. TetrisPieceQueue.Head(q, 12) ..
+                " strBytes=" .. tostring(#self._pieceQueueStr))
+            pcall(function() self:CallClientFunctionMulticast("P7_PieceQueue", sendGen, #q, self._pieceQueueStr) end)
+        else
+            print("[PQ][Server/GS][WARN] 序列生成失败 " .. tostring(q))
+        end
+    else
+        print("[PQ][Server/GS][WARN] TetrisPieceQueue 模块不可用，客户端回退本地随机")
+    end
     local ok, err = pcall(function() self:CallClientFunctionMulticast("P7_AllReady", sendGen) end)
     print("[P7][Ready][Server] 全员就绪 → 广播 P7_AllReady gen=" .. tostring(sendGen) ..
         " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
@@ -1544,6 +1572,18 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
         self._readyGen = sendGen + 1   -- 本局就绪已完成，下一局需重新握手
         self._readyKeys = {}
     end
+end
+
+-- [PieceQueue] 客户端漏收队列时请求补发：只回传给请求方（单播），用当前 gen 标记本局
+function ClassicGameState:P7_RequestPieceQueue()
+    if not self._pieceQueueStr then
+        print("[PQ][Server/GS] 补发请求到达但本局队列尚未生成，忽略")
+        return
+    end
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P7_PieceQueue", self._readyGen - 1, #self._pieceQueue, self._pieceQueueStr)
+    end)
+    print("[PQ][Server/GS] 补发序列 ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
 end
 
 -- ===== P7：玩家名字 + 头像序号（服务端分配，保证每人不同）=====

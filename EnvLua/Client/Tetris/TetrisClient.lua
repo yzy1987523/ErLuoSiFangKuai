@@ -15,6 +15,9 @@ TetrisClient.__index = TetrisClient
 TetrisClient.Current = nil
 -- [P7 模式分流] 早期 P7_ModeInfo 可能早于实例创建，缓存于此模块表（两端 require 拿到同一对象）
 TetrisClient.PendingModeInfo = nil
+-- [PieceQueue] 服务端统一序列可能早于实例创建，缓存于此模块表
+TetrisClient.PendingPieceQueue = nil
+TetrisClient.PendingPieceQueueLen = 0
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -46,6 +49,9 @@ function TetrisClient:new(host)
     o._readyGen = 0             -- 双方就绪代号（与服务端握手，跨局递增）
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
     o._modeInfo = nil           -- [P7] 服务端权威模式 {isVersus,playerCount}，点开始时决定是否跳过 AI 难度面板
+    o.pieceQueue = nil          -- [PieceQueue] 服务端统一方块序号序列（nil=回退本地随机）
+    o.pieceQueueLen = 0         -- [PieceQueue] 序列长度（跨端 table 不可 #，必须显式传）
+    o._pieceQueueGen = nil      -- [PieceQueue] 序列对应的就绪 gen（防跨局串扰）
     o._settingsLoaded = false   -- [P9] 存档是否已回传（仅存档流程语义用；关闭键显示不依赖此标志）
     o._isFirstPlay = false      -- [P9] 是否首次玩（服务端无任何存档）
     o._langSnapshot = nil       -- [P9] 打开多语言界面时的语言快照
@@ -538,6 +544,16 @@ function TetrisClient:_reportPlayerReady()
     end)
 end
 
+-- [PieceQueue] 接收服务端统一下发的方块序号序列；按 gen 与当前局对齐。
+function TetrisClient:OnPieceQueue(gen, len, queue)
+    -- [PQ] 跨端 wrapper 不能 #：长度用服务端传来的标量，合法性用 type 判断
+    local n = tonumber(len) or 0
+    self.pieceQueue = (type(queue) == "table" and n > 0) and queue or nil
+    self.pieceQueueLen = self.pieceQueue and n or 0
+    self._pieceQueueGen = gen
+    print("[PQ][Client] 序列已缓存 gen=" .. tostring(gen) .. " len=" .. tostring(self.pieceQueueLen))
+end
+
 -- [P7 双方就绪] 服务端广播全员就绪：隐藏等待提示/技能面板 → 进 loading → LOADING_SEC 秒后一起开局。
 -- 幂等：服务端为补发漏收者可能多次广播，本方只处理一次。
 function TetrisClient:OnAllReady(gen)
@@ -548,6 +564,15 @@ function TetrisClient:OnAllReady(gen)
     self._allReadyHandled = true
     self._readyGen = (tonumber(gen) or 0) + 1   -- 推进代号，供下一局握手
     self.phase = "loading"
+    -- [PieceQueue] 本局 gen 队列缺失（漏收广播）→ 请求服务端补发，loading 3s 内可达；
+    -- 仍未到则建板时回退本地随机，不阻塞开局。
+    if not self.pieceQueue or self._pieceQueueGen ~= tonumber(gen) then
+        pcall(function()
+            local gs = Game:GetGameState()
+            if gs then gs:CallServerFunction("P7_RequestPieceQueue") end
+        end)
+        print("[PQ][Client] 本局队列缺失/跨局，已请求补发 gen=" .. tostring(gen))
+    end
     print("[P7][Ready][Client] AllReady 收到 gen=" .. tostring(gen) ..
         " → 新代号=" .. tostring(self._readyGen))
     self.ui:OnAllReady()                              -- ① 隐藏等待提示 + 技能选择面板
@@ -566,6 +591,17 @@ function TetrisClient:_startBattle()
 
     local ok, err = pcall(function()
         self.battle = Battle:new(self.host)
+        -- [PieceQueue] 注入统一下发序列（可能早于实例创建而缓存到模块表）
+        if not self.pieceQueue and TetrisClient.PendingPieceQueue then
+            self.pieceQueue = TetrisClient.PendingPieceQueue
+            self.pieceQueueLen = TetrisClient.PendingPieceQueueLen or 0
+            TetrisClient.PendingPieceQueue = nil
+            TetrisClient.PendingPieceQueueLen = 0
+        end
+        self.battle.pieceQueue = self.pieceQueue
+        self.battle.pieceQueueLen = self.pieceQueueLen
+        print("[PQ][Client] 建板序列注入 len=" .. tostring(self.pieceQueueLen) ..
+            (self.pieceQueue and "（本地随机已禁用）" or "（回退本地随机）"))
         -- 回调：结算显示（Battle 已完成服务端上报）
         self.battle.onSettle = function(win, score, opponentScore)
             selfRef:_endBattle(win, score, opponentScore)
