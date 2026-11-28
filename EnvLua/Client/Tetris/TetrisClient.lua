@@ -9,6 +9,7 @@ local ClientUI = require("EnvLua.Client.Tetris.UI.ClientUI")
 local AudioManager = require("EnvLua.Client.Tetris.Audio.AudioManager")
 local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
+local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 
 local TetrisClient = {}
@@ -347,6 +348,7 @@ function TetrisClient:Init()
         setLang = function(lang)
             if selfRef.ui then selfRef.ui:SetLang(lang) end
             if selfRef.soundPanel then selfRef.soundPanel:RefreshLang() end  -- 声音面板两行名字同步
+            if selfRef.loadingPanel then selfRef.loadingPanel:RefreshLang() end  -- loading_text 同步
         end,
         fallbackOpen = function()
             selfRef:_snapshotLang()
@@ -369,6 +371,12 @@ function TetrisClient:Init()
             end
             if selfRef.ui then selfRef.ui._langPrevScreen = nil end
         end,
+    })
+
+    -- [LoadingPanel] 客户端资源 loading 面板：双方就绪后本地加载 UMG 资源，
+    -- 遮罩/进度条/loading_text 由本模块负责；资源未注册时 ClientUI:ShowLoading() 走旧预置面板。
+    self.loadingPanel = LoadingPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
     })
 
     -- 流程按钮注册
@@ -533,6 +541,7 @@ function TetrisClient:_registerFlowButtons()
         bind(id, function()
             self.ui:SetLang(lang)  -- [P9] 只切界面语言，关闭语言界面时对比快照再决定是否写存档
             if self.soundPanel then self.soundPanel:RefreshLang() end  -- [SoundPanel] 动态面板两行名字同步多语言
+            if self.loadingPanel then self.loadingPanel:RefreshLang() end  -- [LoadingPanel] loading_text 同步
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -644,7 +653,11 @@ function TetrisClient:OnAllReady(gen)
     print("[P7][Ready][Client] AllReady 收到 gen=" .. tostring(gen) ..
         " → 新代号=" .. tostring(self._readyGen))
     self.ui:OnAllReady()                              -- ① 隐藏等待提示 + 技能选择面板
-    self.ui:ShowLoading()                             -- ② 遮罩/进度条/HUD 显示 + 临时提示隐藏（含延迟补写）
+    -- ② 动态 loading 资源可用时由 LoadingPanelClient 负责遮罩/进度条/多语言文本，
+    --    ClientUI 只做 HUD/临时提示等旁支；资源未注册则整块回退旧预置面板。
+    local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
+    self.ui:ShowLoading(dynamicLoading)
+    if self.loadingPanel then self.loadingPanel:Show() end
     self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)  -- ③ 双方就绪后 loading 展示 → 开局
 end
 
@@ -702,7 +715,8 @@ function TetrisClient:_startBattle()
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
         self.host:AddTimerOnce(BIGFRAME_WARMUP_SEC, function()
             if not selfRef.battle then return end
-            selfRef.ui:EnterBattle()             -- 隐藏 loading 遮罩
+            selfRef.ui:EnterBattle()             -- 隐藏 loading 遮罩（旧预置面板，动态模式下已是隐藏态）
+            if selfRef.loadingPanel then selfRef.loadingPanel:Hide() end  -- 隐藏动态 loading UMG
             selfRef.battle:SetLoadingHidden()    -- 满足下落门控，开始重力
             print("[P7/BigFrame3D] 灌图缓冲 " .. tostring(BIGFRAME_WARMUP_SEC) ..
                 "s 结束 → 隐藏 loading + 启动重力")
@@ -788,6 +802,7 @@ function TetrisClient:OnDestroy()
     self:OnRoundEnd()
     if self.soundPanel then self.soundPanel:Destroy(); self.soundPanel = nil end
     if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
+    if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
 end
 
 return TetrisClient

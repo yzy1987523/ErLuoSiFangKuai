@@ -1544,6 +1544,11 @@ TetrisConfig.LoadingProgress = ci("1_CreativeInstance_23643899128297494")
 TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- Loading 持续时间（秒）：初始遮罩超时隐藏、对象生成期 loading 到时、以及进度条填充动画时长。
 -- 三处共用此值，改这一项即可统一调整 loading 节奏。默认 1 秒。
+-- [客户端资源面板] loading 界面已做成 UMG 资源（loading），由客户端本地加载生成；
+-- key 为 nil/未注册时自动回退到上方预置 LoadingScreen/LoadingProgress 面板。
+TetrisConfig.LoadingPanel = {
+    ClientPanelKey = "52_UMGCanvasPreset_23643902236351999",
+}
 TetrisConfig.LoadingTime = 3
 TetrisConfig.HintDuration = 2   -- 提示显示时长（秒），到点自动隐藏
 

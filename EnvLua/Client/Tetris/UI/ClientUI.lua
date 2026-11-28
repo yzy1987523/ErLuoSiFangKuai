@@ -666,11 +666,13 @@ end
 
 -- ===== Loading（对齐历史 TetrisMatch:ShowLoading）=====
 -- 选完技能显示遮罩 + 进度条，LoadingTime 秒内 0→100；进入对局时 HideLoading。
-function ClientUI:ShowLoading()
+-- skipPanel=true：遮罩/进度条改由客户端动态 loading UMG 面板负责，这里只保留 HUD/提示等旁支。
+function ClientUI:ShowLoading(skipPanel)
     local id = Config.LoadingScreen
     local pid = Config.LoadingProgress
     self.screen = "loading"
     local function apply(visible)
+        if skipPanel then return end
         if id then self:Show(id, visible) end
         if pid then self:Show(pid, visible) end
         -- HideForce 开局把遮罩/进度条 opacity 压 0，显示时必须成对恢复，否则可见但全透明（补6 同类坑）
@@ -699,19 +701,21 @@ function ClientUI:ShowLoading()
                 self:_syncSkillIcon(true)
             end
         end)
-        self:_setLoadingProgress(0)
         self._loadingVisible = true
-        self._progressGen = (self._progressGen or 0) + 1
-        local myGen = self._progressGen
-        local duration = Config.LoadingTime or 3
-        local step, elapsed = 0.5, 0
-        local function tick()
-            if self._progressGen ~= myGen or not self._loadingVisible then return end
-            elapsed = elapsed + step
-            self:_setLoadingProgress(math.min(100, math.floor(elapsed / duration * 100 + 0.5)))
-            if elapsed < duration then self.host:AddTimerOnce(step, tick) end
+        if not skipPanel then
+            self:_setLoadingProgress(0)
+            self._progressGen = (self._progressGen or 0) + 1
+            local myGen = self._progressGen
+            local duration = Config.LoadingTime or 3
+            local step, elapsed = 0.5, 0
+            local function tick()
+                if self._progressGen ~= myGen or not self._loadingVisible then return end
+                elapsed = elapsed + step
+                self:_setLoadingProgress(math.min(100, math.floor(elapsed / duration * 100 + 0.5)))
+                if elapsed < duration then self.host:AddTimerOnce(step, tick) end
+            end
+            self.host:AddTimerOnce(0.5, tick)   -- 先让遮罩渲染出来再启动填充
         end
-        self.host:AddTimerOnce(0.5, tick)   -- 先让遮罩渲染出来再启动填充
     end)
 end
 
