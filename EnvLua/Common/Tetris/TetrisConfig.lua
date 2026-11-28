@@ -1233,6 +1233,8 @@ TetrisConfig.HelpUI = {
 -- 结构：Panel 容器 + BtnClose（关闭，回到准备阶段界面）+ OpenBtn（打开详细帮助，显示在准备阶段界面上）
 --       + 3 个页面切换按钮(PageBtns[1..3]) + 3 个页面对应组件(Pages[1..3])；切页 = 显隐对应组件（同屏只显当前页）。
 TetrisConfig.DetailHelp = {
+    -- [客户端资源面板] 详细帮助界面 helppanel_more：由客户端本地加载 UMG；nil/未注册时回退下方预置 CustomUI。
+    ClientPanelKey = "51_UMGPreset_CustomAsset-3-12338-c63973718e9594971c9ca7f834145ab878dfe62a9691f18f3936269f215b591a",
     Enabled  = true,
     Panel    = ci("1_CreativeInstance_23643898466317305"),   -- 详细帮助容器（占位）
     BtnClose = ci("1_CreativeInstance_23643901562637431"),   -- 关闭详细帮助（返回准备阶段界面）

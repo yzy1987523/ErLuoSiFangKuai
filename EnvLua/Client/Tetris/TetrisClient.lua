@@ -17,6 +17,7 @@ local DressPanel = require("EnvLua.Client.Tetris.UI.DressPanel")
 local SkillSelectPanelClient = require("EnvLua.Client.Tetris.UI.SkillSelectPanelClient")
 local AIDifficultyPanelClient = require("EnvLua.Client.Tetris.UI.AIDifficultyPanelClient")
 local YazhuPanelClient = require("EnvLua.Client.Tetris.UI.YazhuPanelClient")
+local HelpPanelClient = require("EnvLua.Client.Tetris.UI.HelpPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
@@ -238,6 +239,7 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
         if self.aiPanel then self.aiPanel:RefreshLang() end
         if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
+        if self.helpPanel then self.helpPanel:RefreshLang() end
     end
     if self.audio then
         if type(bgm) == "number" then self.audio:SetVolume("bgm", bgm) end
@@ -428,7 +430,11 @@ function TetrisClient:Init()
             if selfRef.langPanel then selfRef.langPanel:Open() end
         end,
         onHelp = function()
-            if selfRef.ui then selfRef.ui:ShowDetailHelp() end
+            if selfRef.helpPanel and selfRef.helpPanel:HasDynamicPanel() then
+                selfRef.helpPanel:Open()
+            elseif selfRef.ui then
+                selfRef.ui:ShowDetailHelp()
+            end
         end,
         onSound = function()
             print("[DIAG][Flow] onSound 入口回调触发（动态开始界面 startbtn_3）")
@@ -451,6 +457,12 @@ function TetrisClient:Init()
     self.aiPanel = AIDifficultyPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onDifficulty = function(level) selfRef:_onDifficulty(level) end,
+    })
+
+    -- [HelpPanel] 客户端详细帮助界面：动态 UMG 负责 3 页（技能/道具/操作）+ 页签切换
+    self.helpPanel = HelpPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onClose = function() end,
     })
 
     -- [YazhuPanel] 客户端押注界面：动态 UMG 负责 4 组押注按钮 + 豆数/押注值显示；流程触发点后续接入
@@ -617,7 +629,13 @@ function TetrisClient:_registerFlowButtons()
         if self.startPanel then self.startPanel:Show() end
     end)
     bind(U.BtnSkin, function() self:_openSkinPanel() end)   -- [SkinPanel] 装扮面板（动态加载 UMG）
-    bind(D.OpenBtn, function() self.ui:ShowDetailHelp() end)
+    bind(D.OpenBtn, function()
+        if self.helpPanel and self.helpPanel:HasDynamicPanel() then
+            self.helpPanel:Open()
+        else
+            self.ui:ShowDetailHelp()
+        end
+    end)
     bind(D.BtnClose, function() self.ui:CloseDetailHelp() end)
     bind(S.StartBtn, function() self:_onStartGame() end)
     bind(A.BtnEasy, function() self:_onDifficulty("Easy") end)
@@ -673,6 +691,7 @@ function TetrisClient:_registerFlowButtons()
             if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
             if self.aiPanel then self.aiPanel:RefreshLang() end
             if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
+            if self.helpPanel then self.helpPanel:RefreshLang() end
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -1058,6 +1077,7 @@ function TetrisClient:OnDestroy()
     if self.skillSelectPanel then self.skillSelectPanel:Destroy(); self.skillSelectPanel = nil end
     if self.aiPanel then self.aiPanel:Destroy(); self.aiPanel = nil end
     if self.yazhuPanel then self.yazhuPanel:Destroy(); self.yazhuPanel = nil end
+    if self.helpPanel then self.helpPanel:Destroy(); self.helpPanel = nil end
 end
 
 return TetrisClient
