@@ -880,22 +880,27 @@ function ClientUI:HideSoundPanel()
 end
 
 -- ===== 排行榜（RankAPI ServerOnly；经 deps.requestLeaderboard 走 P6 RPC） =====
-function ClientUI:OpenLeaderboard()
+-- skipPanel=true：排行榜改由客户端动态 UMG 面板负责，这里只请求数据；旧预置面板仅在回退时显示
+function ClientUI:OpenLeaderboard(skipPanel)
     local L = Config.Leaderboard or {}
-    self:FillLeaderboard(nil)   -- 先清空：避免编辑器默认占位文本或上一局残留
-    self:Show(L.Panel, true)
+    if not skipPanel then
+        self:FillLeaderboard(nil)   -- 先清空：避免编辑器默认占位文本或上一局残留
+        self:Show(L.Panel, true)
+    end
     -- 排行榜面板带出的多语言表头（积分/按最高胜场排名/排名/玩家/胜场）按当前语言重刷
     self.host:AddTimerOnce(0.25, function() self:_applyLangContents() end)
     if self.deps.requestLeaderboard then self.deps.requestLeaderboard() end
 end
 
-function ClientUI:CloseLeaderboard()
+function ClientUI:CloseLeaderboard(skipPanel)
+    if skipPanel then return end
     local L = Config.Leaderboard or {}
     self:Show(L.Panel, false)
 end
 
---- 由服务端 RPC 回传的排行榜数据填充 10 行
-function ClientUI:FillLeaderboard(entries)
+--- 由服务端 RPC 回传的排行榜数据填充 10 行（skipPanel=true 时跳过旧预置文本写入）
+function ClientUI:FillLeaderboard(entries, skipPanel)
+    if skipPanel then return end
     local L = Config.Leaderboard or {}
     for i = 1, 10 do
         local e = entries and entries[i]

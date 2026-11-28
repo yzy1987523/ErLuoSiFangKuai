@@ -1467,6 +1467,11 @@ TetrisConfig.UILayers = {
     Panel   = 200,
     Loading = 300,
 }
+-- [客户端资源面板] 排行榜界面已做成 UMG 资源（rankpanel），由客户端本地加载生成；
+-- key 为 nil/未注册时自动回退到上方预置 Config.Leaderboard.Panel 面板。
+TetrisConfig.RankScreen = {
+    ClientPanelKey = "52_UMGCanvasPreset_23643901101532421",
+}
 -- [客户端资源面板] loading 界面已做成 UMG 资源（loading），由客户端本地加载生成；
 -- key 为 nil/未注册时自动回退到上方预置 LoadingScreen/LoadingProgress 面板。
 TetrisConfig.LoadingPanel = {

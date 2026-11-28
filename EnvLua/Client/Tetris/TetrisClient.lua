@@ -11,6 +11,7 @@ local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
 local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
 local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
+local RankPanelClient = require("EnvLua.Client.Tetris.UI.RankPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 
 local TetrisClient = {}
@@ -217,6 +218,11 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         (self._isFirstPlay and "（首次玩，使用默认设置）" or ""))
     if type(lang) == "number" and lang >= 1 and lang <= 3 and self.ui then
         self.ui:SetLang(lang)  -- 更新 self.lang 并切换全部多语言内容
+        -- [动态面板] 读档换语言不走面板按钮回调，需显式同步各动态面板
+        if self.soundPanel then self.soundPanel:RefreshLang() end
+        if self.loadingPanel then self.loadingPanel:RefreshLang() end
+        if self.startPanel then self.startPanel:RefreshLang() end
+        if self.rankPanel then self.rankPanel:RefreshLang() end
     end
     if self.audio then
         if type(bgm) == "number" then self.audio:SetVolume("bgm", bgm) end
@@ -351,6 +357,7 @@ function TetrisClient:Init()
             if selfRef.soundPanel then selfRef.soundPanel:RefreshLang() end  -- 声音面板两行名字同步
             if selfRef.loadingPanel then selfRef.loadingPanel:RefreshLang() end  -- loading_text 同步
             if selfRef.startPanel then selfRef.startPanel:RefreshLang() end      -- 开始界面三语图片同步
+            if selfRef.rankPanel then selfRef.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
         end,
         fallbackOpen = function()
             selfRef:_snapshotLang()
@@ -388,7 +395,9 @@ function TetrisClient:Init()
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onStart = function() selfRef:_onStartGame() end,
         onRank = function()
-            if selfRef.ui then selfRef.ui:OpenLeaderboard() end
+            local dynamic = selfRef.rankPanel and selfRef.rankPanel:HasDynamicPanel()
+            if selfRef.ui then selfRef.ui:OpenLeaderboard(dynamic) end
+            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(nil); selfRef.rankPanel:Open() end
         end,
         onLang = function()
             if selfRef.langPanel then selfRef.langPanel:Open() end
@@ -405,6 +414,17 @@ function TetrisClient:Init()
         end,
     })
     if self.ui then self.ui.startPanelDynamic = self.startPanel:HasDynamicPanel() end
+
+    -- [RankPanel] 客户端资源排行榜：数据仍走现有 RPC，动态 UMG 负责显示 10 行 + 表头 + 页签
+    self.rankPanel = RankPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onClose = function()
+            if selfRef.ui then selfRef.ui:CloseLeaderboard(true) end
+        end,
+        onWin = function()
+            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(selfRef._lastLeaderboard) end
+        end,
+    })
 
     -- 流程按钮注册
     self:_registerFlowButtons()
@@ -549,8 +569,16 @@ function TetrisClient:_registerFlowButtons()
         self.ui:HideSoundPanel()
         self:_flushSoundOnClose()
     end)
-    bind(LB.OpenBtn, function() self.ui:OpenLeaderboard() end)
-    bind(LB.CloseBtn, function() self.ui:CloseLeaderboard() end)
+    bind(LB.OpenBtn, function()
+        local dynamic = self.rankPanel and self.rankPanel:HasDynamicPanel()
+        self.ui:OpenLeaderboard(dynamic)
+        if self.rankPanel then self.rankPanel:SetEntries(nil); self.rankPanel:Open() end
+    end)
+    bind(LB.CloseBtn, function()
+        local dynamic = self.rankPanel and self.rankPanel:HasDynamicPanel()
+        self.ui:CloseLeaderboard(dynamic)
+        if self.rankPanel then self.rankPanel:Close() end
+    end)
     bind(L.OpenBtn, function()
         if self.langPanel then self.langPanel:Open() end   -- 内部含 fallback → ui:ShowLangSelect()
     end)
@@ -573,6 +601,7 @@ function TetrisClient:_registerFlowButtons()
             if self.soundPanel then self.soundPanel:RefreshLang() end  -- [SoundPanel] 动态面板两行名字同步多语言
             if self.loadingPanel then self.loadingPanel:RefreshLang() end  -- [LoadingPanel] loading_text 同步
             if self.startPanel then self.startPanel:RefreshLang() end      -- [StartPanel] 三语图片同步
+            if self.rankPanel then self.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -723,9 +752,12 @@ function TetrisClient:_startBattle()
         self.battle.onHud = function(uiState, opponentScore)
             if selfRef.ui then selfRef.ui:UpdateHUD(uiState, opponentScore) end
         end
-        -- 回调：排行榜数据 → 填表
+        -- 回调：排行榜数据 → 填表（动态面板与旧预置面板各写各的）
         self.battle.onLeaderboard = function(list)
-            if selfRef.ui then selfRef.ui:FillLeaderboard(list) end
+            selfRef._lastLeaderboard = list
+            local dynamic = selfRef.rankPanel and selfRef.rankPanel:HasDynamicPanel()
+            if selfRef.ui then selfRef.ui:FillLeaderboard(list, dynamic) end
+            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list) end
         end
         -- 回调：玩家名字 + 头像序号 → 写对局 HUD（并缓存名字供结算拼整句用）
         self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar)
@@ -837,6 +869,7 @@ function TetrisClient:OnDestroy()
     if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
     if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
     if self.startPanel then self.startPanel:Destroy(); self.startPanel = nil end
+    if self.rankPanel then self.rankPanel:Destroy(); self.rankPanel = nil end
 end
 
 return TetrisClient
