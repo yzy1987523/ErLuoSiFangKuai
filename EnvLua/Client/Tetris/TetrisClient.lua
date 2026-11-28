@@ -8,6 +8,7 @@ local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local ClientUI = require("EnvLua.Client.Tetris.UI.ClientUI")
 local AudioManager = require("EnvLua.Client.Tetris.Audio.AudioManager")
 local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
+local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 
 local TetrisClient = {}
@@ -340,6 +341,36 @@ function TetrisClient:Init()
         end,
     })
 
+    -- [LangPanel] 客户端资源多语言面板：语言入口本地加载 languagepanela，切换语言走 ui:SetLang
+    self.langPanel = LangPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        setLang = function(lang)
+            if selfRef.ui then selfRef.ui:SetLang(lang) end
+            if selfRef.soundPanel then selfRef.soundPanel:RefreshLang() end  -- 声音面板两行名字同步
+        end,
+        fallbackOpen = function()
+            selfRef:_snapshotLang()
+            if selfRef.ui then selfRef.ui:ShowLangSelect() end
+        end,
+        onOpen = function()
+            -- 与旧面板一致：记录来源界面 + 语言快照，关闭时恢复/对比写档
+            selfRef:_snapshotLang()
+            if selfRef.ui and selfRef.ui.screen ~= "lang" then
+                selfRef.ui._langPrevScreen = selfRef.ui.screen
+                selfRef.ui.screen = "lang"
+            end
+        end,
+        onClose = function()
+            selfRef:_flushLangOnClose()
+        end,
+        onClosed = function()
+            if selfRef.ui and selfRef.ui.screen == "lang" and selfRef.ui._langPrevScreen then
+                selfRef.ui.screen = selfRef.ui._langPrevScreen
+            end
+            if selfRef.ui then selfRef.ui._langPrevScreen = nil end
+        end,
+    })
+
     -- 流程按钮注册
     self:_registerFlowButtons()
     -- 关闭按钮默认隐藏（编辑器端也把它设为默认隐藏，这里代码兜底）：
@@ -483,12 +514,15 @@ function TetrisClient:_registerFlowButtons()
     bind(LB.OpenBtn, function() self.ui:OpenLeaderboard() end)
     bind(LB.CloseBtn, function() self.ui:CloseLeaderboard() end)
     bind(L.OpenBtn, function()
-        self:_snapshotLang()
-        self.ui:ShowLangSelect()
+        if self.langPanel then self.langPanel:Open() end   -- 内部含 fallback → ui:ShowLangSelect()
     end)
     bind(L.BtnClose, function()
-        self.ui:CloseLangSelect()
-        self:_flushLangOnClose()
+        if self.langPanel and self.langPanel.canvas then
+            self.langPanel:Close()
+        else
+            self.ui:CloseLangSelect()
+            self:_flushLangOnClose()
+        end
     end)
     bind(ST.ExitBtn, function() self:_onSettleExit() end)
     for _, id in ipairs(D.PageBtns or {}) do
@@ -753,6 +787,7 @@ end
 function TetrisClient:OnDestroy()
     self:OnRoundEnd()
     if self.soundPanel then self.soundPanel:Destroy(); self.soundPanel = nil end
+    if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
 end
 
 return TetrisClient

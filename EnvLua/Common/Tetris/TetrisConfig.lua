@@ -1338,6 +1338,9 @@ TetrisConfig.SkillSelectWrap = {
 --   语言切换(ApplyLang) 与开局(ApplyContentsForAll) 时都会遍历刷新；字段缺失自动跳过。
 TetrisConfig.LangUI = {
     Enabled  = true,
+    -- [客户端资源面板] 多语言界面已做成 UMG 资源（languagepanela），由客户端本地加载生成；
+    -- key 为 nil/未注册时自动回退到下方预置 CustomUI 面板。
+    ClientPanelKey = "52_UMGCanvasPreset_23643901894730305",
     OpenBtn  = ci("1_CreativeInstance_23643899479386204"),   -- 打开多语言界面的按钮（在开始界面上，待填）
     Panel    = ci("1_CreativeInstance_23643899759141283"),   -- 多语言界面容器（待填）
     BtnClose = ci("1_CreativeInstance_23643899218128574"),   -- 关闭界面（待填）
