@@ -13,6 +13,8 @@ local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
 local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
 local RankPanelClient = require("EnvLua.Client.Tetris.UI.RankPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
+local DressPanel = require("EnvLua.Client.Tetris.UI.DressPanel")
+local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
@@ -391,7 +393,7 @@ function TetrisClient:Init()
     -- [StartPanel] 客户端资源开始界面：动态 UMG 负责 8 个入口，签到/成就暂为占位。
     -- 旧预置开始面板仅在资源未注册时由 ClientUI:ShowStart() 显示。
     self.startPanel = StartPanelClient:new(self.host, {
-        -- 暂无豆子数据源，不写 dou_value，保留 UMG 预置文本
+        getBeans = function() return SaveConfig.GetBeans() end,
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onStart = function() selfRef:_onStartGame() end,
         onRank = function()
@@ -524,6 +526,15 @@ function TetrisClient:_showPrepareCloseBtn(tag)
     end)
 end
 
+-- [SkinPanel] 装扮面板入口：转交 DressPanel 模块（动态加载 canvas preset）
+function TetrisClient:_openSkinPanel()
+    DressPanel.Open(self.host, self.ui, {
+        onBeansChanged = function()
+            if self.startPanel then self.startPanel:Refresh() end
+        end,
+    })
+end
+
 -- 流程按钮（准备/开始/难度/技能/帮助/语言/声音/排行榜/结算）
 function TetrisClient:_registerFlowButtons()
     local U = Config.UI or {}
@@ -550,6 +561,7 @@ function TetrisClient:_registerFlowButtons()
         self.ui:OnPrepareClosed()   -- 进入开始界面（BGM 由 ShowStart 内部的 onStartScreen 回调起播）
         if self.startPanel then self.startPanel:Show() end
     end)
+    bind(U.BtnSkin, function() self:_openSkinPanel() end)   -- [SkinPanel] 装扮面板（动态加载 UMG）
     bind(D.OpenBtn, function() self.ui:ShowDetailHelp() end)
     bind(D.BtnClose, function() self.ui:CloseDetailHelp() end)
     bind(S.StartBtn, function() self:_onStartGame() end)

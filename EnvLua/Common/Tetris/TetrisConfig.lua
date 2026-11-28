@@ -763,8 +763,8 @@ TetrisConfig.BackgroundWidget = {
     -- 名字需与编辑器里给该图片控件命的名完全一致（含空格/全角半角）。
     ImageChildName = "正方形 29",
     OpponentImages = {
-        Human  = "23_ImagePreset_181443265133008",  -- 真人对手
-        Easy   = "23_ImagePreset_181443265133008",  -- 简单 AI
+        Human  = "23_ImagePreset_181444023748079",  -- 真人对手
+        Easy   = "23_ImagePreset_181444023748079",  -- 简单 AI
         Normal = "23_ImagePreset_181441388672421",  -- 普通 AI
         Hard   = "23_ImagePreset_181442952477121",  -- 困难 AI
     },
@@ -788,6 +788,7 @@ TetrisConfig.UI = {
     BtnRight = ci("1_CreativeInstance_23643902202474034"),
     BtnRoll  = ci("1_CreativeInstance_23643902309645984"),
     BtnSkill = ci("1_CreativeInstance_23643901308713165"),   -- 技能按钮（蓄满点击释放：向对手扔垃圾）
+    BtnSkin  = ci("1_CreativeInstance_23643900575052139"),   -- 装扮面板入口按钮（开始界面）
 
     -- 分数 / 消行 / 等级 HUD 文本控件：
     --   在编辑器 UI Editor 中预放置「文本控件」，复制其 InstanceUUID 填到下面（形如 "1_CreativeInstance_xxxx"）。
@@ -1560,7 +1561,17 @@ TetrisConfig.StartScreen = {
 TetrisConfig.UILayers = {
     Start   = 100,
     Panel   = 200,
+    Modal   = 250,
     Loading = 300,
+}
+-- [客户端资源面板] 解锁确认弹窗，由客户端本地加载生成
+TetrisConfig.UnlockConfirm = {
+    ClientPanelKey = "52_UMGCanvasPreset_23643900750496476",
+}
+-- [客户端资源面板] 装扮界面，由客户端本地加载生成；
+-- key 为 nil/未注册时回退旧场景预置 UI（CreativeInstance 的面板）。
+TetrisConfig.DressUI = {
+    ClientPanelKey = "52_UMGCanvasPreset_23643902316865229",
 }
 -- [客户端资源面板] 排行榜界面已做成 UMG 资源（rankpanel），由客户端本地加载生成；
 -- key 为 nil/未注册时自动回退到上方预置 Config.Leaderboard.Panel 面板。
