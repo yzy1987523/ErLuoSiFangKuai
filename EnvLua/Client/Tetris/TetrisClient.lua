@@ -16,6 +16,7 @@ local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 local DressPanel = require("EnvLua.Client.Tetris.UI.DressPanel")
 local SkillSelectPanelClient = require("EnvLua.Client.Tetris.UI.SkillSelectPanelClient")
 local AIDifficultyPanelClient = require("EnvLua.Client.Tetris.UI.AIDifficultyPanelClient")
+local YazhuPanelClient = require("EnvLua.Client.Tetris.UI.YazhuPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
@@ -29,6 +30,8 @@ TetrisClient.PendingModeInfo = nil
 -- [PieceQueue] 服务端统一序列可能早于实例创建，缓存于此模块表
 TetrisClient.PendingPieceQueue = nil
 TetrisClient.PendingPieceQueueLen = 0
+-- [Yazhu] BetDone 广播可能早于实例创建，缓存于此模块表
+TetrisClient.PendingBetDone = nil
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -59,6 +62,9 @@ function TetrisClient:new(host)
     o._flowButtons = {}
     o._readyGen = 0             -- 双方就绪代号（与服务端握手，跨局递增）
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
+    o._betGen = 0               -- [Yazhu] 押注代号（与服务端握手，独立于 ready gen）
+    o._betHandled = false       -- [Yazhu] 本局是否已处理 BetDone（幂等）
+    o.betAmount = 0             -- [Yazhu] 本机押注额（成功提示用）
     o._modeInfo = nil           -- [P7] 服务端权威模式 {isVersus,playerCount}，点开始时决定是否跳过 AI 难度面板
     o.pieceQueue = nil          -- [PieceQueue] 服务端统一方块序号序列（nil=回退本地随机）
     o.pieceQueueLen = 0         -- [PieceQueue] 序列长度（跨端 table 不可 #，必须显式传）
@@ -231,6 +237,7 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         if self.rankPanel then self.rankPanel:RefreshLang() end
         if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
         if self.aiPanel then self.aiPanel:RefreshLang() end
+        if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
     end
     if self.audio then
         if type(bgm) == "number" then self.audio:SetVolume("bgm", bgm) end
@@ -293,6 +300,14 @@ function TetrisClient:Init()
     -- [P7 模式分流] 取早期广播缓存 + 主动请求权威单/双人（决定点「开始」时是否显示 AI 难度面板）
     self:_takePendingModeInfo()
     self:_requestModeInfo(12)
+
+    -- [Yazhu] 取早期 BetDone 广播缓存（早于实例创建时由 GameState 暂存）
+    if TetrisClient.PendingBetDone ~= nil then
+        local cached = TetrisClient.PendingBetDone
+        TetrisClient.PendingBetDone = nil
+        local gen, finalBet = cached[1], cached[2]
+        self.host:AddTimerOnce(0.1, function() self:OnBetDone(gen, finalBet) end)
+    end
 
     -- 音效（真人盘才建）；传 host 供 BGM 循环定时器使用
     -- [BGM] 不在此起播：BGM 仅在 ClientUI:ShowStart() 时经 onStartScreen 回调触发
@@ -436,6 +451,19 @@ function TetrisClient:Init()
     self.aiPanel = AIDifficultyPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onDifficulty = function(level) selfRef:_onDifficulty(level) end,
+    })
+
+    -- [YazhuPanel] 客户端押注界面：动态 UMG 负责 4 组押注按钮 + 豆数/押注值显示；流程触发点后续接入
+    self.yazhuPanel = YazhuPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        getBeans = function() return SaveConfig.GetBeans() end,
+        onSelect = function(index)
+            local amount = (Config.Yazhu and Config.Yazhu.Options and Config.Yazhu.Options[index + 1]) or 0
+            print("[DIAG][Flow] 押注选组 index=" .. tostring(index) .. " amount=" .. tostring(amount))
+        end,
+        onConfirm = function(amount)
+            selfRef:_onBetConfirm(amount)
+        end,
     })
 
     -- [RankPanel] 客户端资源排行榜：数据仍走现有 RPC，动态 UMG 负责显示 10 行 + 表头 + 页签
@@ -644,6 +672,7 @@ function TetrisClient:_registerFlowButtons()
             if self.rankPanel then self.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
             if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
             if self.aiPanel then self.aiPanel:RefreshLang() end
+            if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -659,6 +688,7 @@ end
 -- ===== 流程状态转换 =====
 function TetrisClient:_onStartGame()
     self._allReadyHandled = false   -- 新一局：允许再次处理全员就绪广播
+    self._betHandled = false        -- [Yazhu] 新一局：允许再次处理押注完成广播
     self:_requestModeInfo(4)        -- [P7] 点开始时刷新权威模式（此时玩家已生成，避免开局早期误判）
     self.ui:OnStartClicked()
     if self.startPanel then self.startPanel:Hide() end   -- 隐藏动态开始界面
@@ -667,7 +697,20 @@ function TetrisClient:_onStartGame()
           " aiEnabled=" .. tostring(Config.AI and Config.AI.Enabled) ..
           " aiDynamic=" .. tostring(self.aiPanel and self.aiPanel:HasDynamicPanel()) ..
           " skillDynamic=" .. tostring(self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel()))
-    if (not self:IsVersusMode()) and Config.AI and Config.AI.Enabled then
+    if self:IsVersusMode() then
+        -- [Yazhu] 真人对战：跳过 AI 难度，先进押注界面；资源未注册则回退直接技能选择
+        if self.yazhuPanel and self.yazhuPanel:HasDynamicPanel() then
+            print("[DIAG][Flow] → 真人对战：显示押注界面")
+            if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+            self.yazhuPanel:Show()
+        elseif self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
+            local picked = self.skillSelectPanel:DrawSkills()
+            if self.ui then self.ui.selectedSkills = picked end
+            self.skillSelectPanel:Show()
+        else
+            self.ui:ShowSkillSelect()
+        end
+    elseif Config.AI and Config.AI.Enabled then
         if self.aiPanel and self.aiPanel:HasDynamicPanel() then
             print("[DIAG][Flow] → 显示动态 AI 面板")
             self.ui:_goto("difficulty", function() self.aiPanel:Show() end)
@@ -682,6 +725,70 @@ function TetrisClient:_onStartGame()
         self.skillSelectPanel:Show()
     else
         self.ui:ShowSkillSelect()
+    end
+end
+
+-- ===== [Yazhu] 真人对战押注流程 =====
+-- 点 yes：面板已显示 mask「等待对方押注」，此处上报服务端仲裁；1.5s 重发兜底防广播漏收。
+function TetrisClient:_onBetConfirm(amount)
+    self.betAmount = tonumber(amount) or 0
+    self.phase = "bet"
+    print("[Yazhu][Client] 确认押注 amount=" .. tostring(self.betAmount) .. " gen=" .. tostring(self._betGen))
+    self:_reportBet()
+end
+
+function TetrisClient:_reportBet()
+    local ok, err = pcall(function()
+        local gs = Game:GetGameState()
+        if gs then
+            gs:CallServerFunction("P7_ReportBet", self.selfKey or 0, self.betAmount or 0, self._betGen or 0)
+        end
+    end)
+    print("[Yazhu][Client] 上报押注 key=" .. tostring(self.selfKey) .. " amount=" .. tostring(self.betAmount) ..
+        " gen=" .. tostring(self._betGen) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+    self.host:AddTimerOnce(1.5, function()
+        if self.phase == "bet" and not self._betHandled then self:_reportBet() end
+    end)
+end
+
+-- 服务端广播双方押注齐：本机显示「成功押注XXX」1s → 隐藏押注界面 → 进入技能选择
+function TetrisClient:OnBetDone(gen, finalBet)
+    if self._betHandled then
+        print("[Yazhu][Client] BetDone 重复广播，幂等跳过 gen=" .. tostring(gen))
+        return
+    end
+    self._betHandled = true
+    self._betGen = (tonumber(gen) or 0) + 1
+    self.phase = "betDone"
+    -- [Yazhu] 双方押注取较小值为最终押注额（服务端仲裁下发）
+    self.betAmount = tonumber(finalBet) or self.betAmount or 0
+    print("[Yazhu][Client] 双方押注齐 → 显示成功提示 gen=" .. tostring(gen) ..
+        " 最终押注=" .. tostring(self.betAmount))
+    if self.yazhuPanel then
+        self.yazhuPanel.selectedAmount = self.betAmount   -- 成功提示用最终押注额
+        self.yazhuPanel:ShowMask("success")
+    end
+
+    local sec = (Config.Yazhu and Config.Yazhu.SuccessShowSec) or 1.0
+    self.host:AddTimerOnce(sec, function()
+        if self.yazhuPanel then
+            self.yazhuPanel:Hide()
+            if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        end
+        self:_enterSkillSelect()
+    end)
+end
+
+-- 押注完成后 / 单人跳过 AI 后的技能选择入口（动态面板优先）
+function TetrisClient:_enterSkillSelect()
+    if self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
+        local picked = self.skillSelectPanel:DrawSkills()
+        if self.ui then self.ui.selectedSkills = picked end
+        self.skillSelectPanel:Show()
+        print("[DIAG][Flow] → 押注后进入动态技能选择面板")
+    else
+        self.ui:ShowSkillSelect()
+        print("[DIAG][Flow] → 押注后进入旧预置技能选择面板")
     end
 end
 
@@ -950,6 +1057,7 @@ function TetrisClient:OnDestroy()
     if self.rankPanel then self.rankPanel:Destroy(); self.rankPanel = nil end
     if self.skillSelectPanel then self.skillSelectPanel:Destroy(); self.skillSelectPanel = nil end
     if self.aiPanel then self.aiPanel:Destroy(); self.aiPanel = nil end
+    if self.yazhuPanel then self.yazhuPanel:Destroy(); self.yazhuPanel = nil end
 end
 
 return TetrisClient

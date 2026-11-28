@@ -639,6 +639,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P7_ScorePopup")         -- [飘字] 客户端消行当帧上报 rows/delta，服务端按 key→seat 弹飘字
         self:RegisterServerFunction("P7_ReportBigFrame")     -- [BigFrame3D] 客户端上报 hold/next/backlight，服务端灌 3D 大框
         self:RegisterServerFunction("P7_PlayerReady")        -- [P7] 双方就绪：客户端选完技能上报，服务端仲裁后广播 AllReady
+        self:RegisterServerFunction("P7_ReportBet")         -- [押注] 真人对战双方押注上报，服务端仲裁后广播 BetDone
         self:RegisterServerFunction("P5_VersusEvent")        -- [对战] 技能/垃圾/减益跨端事件中转
         self:RegisterServerFunction("P9_SaveSettings")       -- [P9] 保存语言/音量到存档
         self:RegisterServerFunction("P9_RequestSettings")    -- [P9] 开局读取语言/音量存档
@@ -1571,6 +1572,64 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
     if ok then
         self._readyGen = sendGen + 1   -- 本局就绪已完成，下一局需重新握手
         self._readyKeys = {}
+    end
+end
+
+-- [Yazhu] 客户端点 yes 后 CallServerFunction("P7_ReportBet", playerKey, amount, gen)；
+-- 服务端按 playerKey 去重记账，真人数 need=min(count,2) 全部押注后广播 P7_BetDone(gen)；
+-- gen 代号防跨局/重发串扰（与 ready gen 独立，押注发生在技能选择之前）。
+function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
+    self._betGen = self._betGen or 0
+    local g = tonumber(gen) or 0
+    local key = tonumber(playerKey) or 0
+    local amt = tonumber(amount) or 0
+
+    if g < self._betGen then
+        -- gen 落后 = 漏收广播 → 补发上一版，客户端幂等
+        local lastBet = self._lastBetAmount or 0
+        pcall(function() self:CallClientFunctionMulticast("P7_BetDone", self._betGen - 1, lastBet) end)
+        return
+    end
+    if g > self._betGen then
+        print("[Yazhu][Server/GS][WARN] 客户端 gen 超前(" .. tostring(g) .. ">" .. tostring(self._betGen) ..
+            ") playerKey=" .. tostring(key))
+        return
+    end
+
+    self._betKeys = self._betKeys or {}
+    if self._betKeys[key] then
+        print("[Yazhu][Server/GS] 重复押注忽略 playerKey=" .. tostring(key))
+        return
+    end
+    self._betKeys[key] = amt
+
+    local playerCount = 0
+    pcall(function()
+        local ps = Game:GetAllPlayerStates()
+        if ps and ps.Num then playerCount = ps:Num() end
+    end)
+    local need = math.max(1, math.min(playerCount, 2))
+    local betCount = 0
+    for _ in pairs(self._betKeys) do betCount = betCount + 1 end
+    print("[Yazhu][Server/GS] 收到押注 playerKey=" .. tostring(key) .. " amount=" .. tostring(amt) ..
+        " 已押=" .. tostring(betCount) .. "/" .. tostring(need) .. " gen=" .. tostring(g))
+
+    if betCount < need then return end
+
+    local sendGen = self._betGen
+    -- [Yazhu] 取双方押注的较小值为本局最终押注额
+    local finalBet = nil
+    for _, amt in pairs(self._betKeys) do
+        if finalBet == nil or amt < finalBet then finalBet = amt end
+    end
+    finalBet = finalBet or 0
+    local ok, err = pcall(function() self:CallClientFunctionMulticast("P7_BetDone", sendGen, finalBet) end)
+    print("[Yazhu][Server/GS] 双方押注齐 → 广播 P7_BetDone gen=" .. tostring(sendGen) ..
+        " 最终押注=" .. tostring(finalBet) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+    if ok then
+        self._betGen = sendGen + 1
+        self._lastBetAmount = finalBet
+        self._betKeys = {}
     end
 end
 

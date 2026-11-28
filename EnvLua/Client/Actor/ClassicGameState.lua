@@ -36,6 +36,22 @@ function ClassicGameState:P5_VersusEvent(kind, n, fromKey, payload)
     end
 end
 
+-- ===== [Yazhu] 服务端仲裁双方押注齐后下发，两端显示「成功押注XXX」再进技能选择 =====
+function ClassicGameState:P7_BetDone(gen, finalBet)
+    print("[Yazhu][Client/GS] BetDone 收到 gen=" .. tostring(gen) .. " 最终押注=" .. tostring(finalBet))
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then
+        print("[Yazhu][Client/GS][WARN] TetrisClient require 失败，BetDone 丢弃")
+        return
+    end
+    if not Client.Current or not Client.Current.OnBetDone then
+        print("[Yazhu][Client/GS][WARN] TetrisClient.Current 不可用，BetDone 缓存待取")
+        Client.PendingBetDone = { gen, finalBet }
+        return
+    end
+    pcall(Client.Current.OnBetDone, Client.Current, gen, finalBet)
+end
+
 -- ===== P7：双方就绪广播（服务端仲裁双方/AI都准备好后下发，两端一起进 loading）=====
 function ClassicGameState:P7_AllReady(gen)
     print("[P7][Ready][Client/GS] AllReady 收到 gen=" .. tostring(gen))

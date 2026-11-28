@@ -1566,6 +1566,28 @@ TetrisConfig.StartScreen = {
         },
     },
 }
+-- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou)/group_0..3/title/yes/tip/mask(mask_tip)）。
+-- 真人对战：点开始 → 押注界面（跳过 AI 难度）→ 选 0/100/200/500 → yes 确认 → 双端押注齐 → 成功提示 1s → 技能选择。
+TetrisConfig.Yazhu = {
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6913-c5f047295d8e11073c32b97e35a73f07b5790d99b3ccca5d89052b0d4b3e7d8d",
+    -- 4 个押注选项金额（与 group_0..3 一一对应，value_X 写代码写入）
+    Options = { 0, 100, 200, 500 },
+    DefaultAmount = 100,             -- 余额 >= 100 时默认押 100，否则默认押 0
+    SuccessShowSec = 1.0,            -- 双方押注齐后「成功押注XXX」显示时长
+    -- mask_tip 文案（三语，%d 用 string.format 填押注额）
+    MaskTexts = {
+        waiting = { "等待对方押注", "Waiting for opponent's bet", "في انتظار رهان الخصم" },
+        success = { "成功押注%d", "Bet %d placed", "تم الرهان %d" },
+    },
+    -- title 是文本控件（非图片），三语标题；yes 是按钮，三语按钮文本（SetButtonText）
+    TitleTexts = { "押注", "Bet", "رهان" },
+    ConfirmTexts = { "确认", "Confirm", "تأكيد" },
+    -- tip 控件文案（三语，%d 填本机押注额；点 select_X 选择时就更新「你押注了XX」）
+    TipTexts = { "你押注了%d", "You bet %d", "رهنت %d" },
+    -- 三语图：控件名 → {zh,en,ar} 的 ImagePreset key；yes/select_X 走按钮图，其余走图片。
+    LangImages = {},
+}
+
 -- 客户端动态 UMG 面板层级：数值越大越靠前；开始界面 < 浮层面板 < loading 遮罩。
 TetrisConfig.UILayers = {
     Start   = 100,
