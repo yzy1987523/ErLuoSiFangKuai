@@ -15,6 +15,7 @@
 --       （亮一个、暗两个）。点击语言按钮 → deps.setLang(i) → ui:SetLang()（内部刷全局 Contents
 --       + 多语言组件），再 Refresh() 更新本面板高亮。全局 Contents 刷新不在本模块做。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
+local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 
 local LangPanelClient = {}
 LangPanelClient.__index = LangPanelClient
@@ -60,7 +61,7 @@ function LangPanelClient:_showAll()
     local canvas = self.canvas
     if not canvas then return end
     pcall(function() canvas:SetVisible(true) end)
-    pcall(function() canvas:SetZOrder(9999) end)
+    UILayers.Apply(canvas, "Panel")
 
     local okRoot, root = pcall(function() return canvas:GetRootWidget() end)
     if okRoot and root then setVisible(root, true) end

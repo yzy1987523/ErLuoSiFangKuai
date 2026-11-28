@@ -15,6 +15,7 @@
 --     按 deps.getLang() 刷新；切语言时由 TetrisClient 调 RefreshLang() 同步。
 --   - 资源未注册（AssetRef[key]=nil）时回退旧预置面板（ClientUI:ShowLoading/HideLoading）。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
+local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 
 local LoadingPanelClient = {}
 LoadingPanelClient.__index = LoadingPanelClient
@@ -69,7 +70,7 @@ function LoadingPanelClient:_showAll()
     local canvas = self.canvas
     if not canvas then return end
     pcall(function() canvas:SetVisible(true) end)
-    pcall(function() canvas:SetZOrder(9999) end)
+    UILayers.Apply(canvas, "Loading")
     local okRoot, root = pcall(function() return canvas:GetRootWidget() end)
     if okRoot and root then setVisible(root, true) end
     local okA, all = pcall(function() return canvas:GetAllWidgets() end)

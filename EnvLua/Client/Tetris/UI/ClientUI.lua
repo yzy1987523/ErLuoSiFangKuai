@@ -451,7 +451,8 @@ function ClientUI:_initSkillSelect()
 end
 
 -- ===== 开始界面（关闭 HelpUI 准备界面后进入；HelpUI 由编辑器默认显示，此处只负责隐藏） =====
-function ClientUI:ShowStart()
+-- skipPanel=true：开始界面改由客户端动态 UMG 面板负责，这里只保留 HelpUI/BGM/遮挡图等旁支。
+function ClientUI:ShowStart(skipPanel)
     local H = Config.HelpUI or {}
     print("[DIAG][HelpUI] ShowStart 调用 screen=" .. tostring(self.screen) ..
         " Panel=" .. tostring(H.Panel) .. " BtnClose=" .. tostring(H.BtnClose))
@@ -466,16 +467,20 @@ function ClientUI:ShowStart()
         -- 启动前遮挡图：显示开始界面时一并点亮，盖住启动阶段的底层画面，直到 loading 隐藏才撤。
         -- 用 ShowForce 绕过幂等缓存并恢复 opacity（HideForce 曾压 0），确保重开回开始界面时同样能显示。
         self:ShowForce(Config.PreStartCover)
-        self:Show(S.StartPanel, true)   -- 开始界面稳定显示
-        self:Show(S.StartBtn, true)
-        self:_showStartEntrances(true)  -- 帮助/声音/语言/排行榜入口随开始界面一起显示
+        if not skipPanel then
+            self:Show(S.StartPanel, true)   -- 开始界面稳定显示
+            self:Show(S.StartBtn, true)
+            self:_showStartEntrances(true)  -- 帮助/声音/语言/排行榜入口随开始界面一起显示
+        end
         -- 父面板显示会异步带出子控件、覆盖刚下发的显隐；延迟强制补写一次，避免"显示不全"。
         self.host:AddTimerOnce(0.25, function()
             if self.screen ~= "start" then return end
             self:ShowForce(Config.PreStartCover)   -- 补写：防引擎异步重置把遮挡图藏回去
-            self:ShowForce(S.StartPanel)
-            self:ShowForce(S.StartBtn)
-            self:_showStartEntrancesForce()
+            if not skipPanel then
+                self:ShowForce(S.StartPanel)
+                self:ShowForce(S.StartBtn)
+                self:_showStartEntrancesForce()
+            end
             self:_applyLangContents()   -- 面板带出的多语言按钮/图恢复编辑器中文，按当前语言重刷
             -- 引擎异步带出子控件时可能把 opacity 恢复，再压一次准备界面透明度防重复出现。
             self:Opacity(H.Panel, 0.0)
@@ -510,7 +515,7 @@ end
 
 -- 玩家点击 HelpUI 准备界面的关闭按钮：隐藏准备界面并进入开始界面（每局首次只走一次）
 function ClientUI:OnPrepareClosed()
-    self:ShowStart()
+    self:ShowStart(self.startPanelDynamic)
 end
 
 -- ===== 开始界面入口 =====
@@ -1295,7 +1300,7 @@ function ClientUI:OnExitClicked()
     -- 重置：回到开始界面（不显示准备界面），重置幂等标志以便下一局重新隐藏
     self._initHidden = false
     self._hintHidden = false
-    self:ShowStart()
+    self:ShowStart(self.startPanelDynamic)
 end
 
 return ClientUI

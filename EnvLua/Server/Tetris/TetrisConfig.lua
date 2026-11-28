@@ -1449,6 +1449,24 @@ TetrisConfig.LoadingProgress = ci("1_CreativeInstance_23643899128297494")
 TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- Loading 持续时间（秒）：初始遮罩超时隐藏、对象生成期 loading 到时、以及进度条填充动画时长。
 -- 三处共用此值，改这一项即可统一调整 loading 节奏。默认 1 秒。
+-- [客户端资源面板] 开始界面已做成 UMG 资源（start），由客户端本地加载生成；
+-- key 为 nil/未注册时自动回退到 SkillSelect.StartPanel/StartBtn 预置面板。
+TetrisConfig.StartScreen = {
+    ClientPanelKey = "52_UMGCanvasPreset_23643901211571190",
+    -- 开始界面三语图片：控件名 → {zh, en, ar} 的 ImagePreset key。
+    -- 当前只登记「开始游戏」按钮；标题图不做多语言，其余 startbtn_* 待提供 key 后填入即可生效。
+    LangImages = {
+        startpanel_startbtn = {
+            "23_ImagePreset_181443359919190", "23_ImagePreset_181441611429037", "23_ImagePreset_181441068320999",
+        },
+    },
+}
+-- 客户端动态 UMG 面板层级：数值越大越靠前；开始界面 < 浮层面板 < loading 遮罩。
+TetrisConfig.UILayers = {
+    Start   = 100,
+    Panel   = 200,
+    Loading = 300,
+}
 -- [客户端资源面板] loading 界面已做成 UMG 资源（loading），由客户端本地加载生成；
 -- key 为 nil/未注册时自动回退到上方预置 LoadingScreen/LoadingProgress 面板。
 TetrisConfig.LoadingPanel = {

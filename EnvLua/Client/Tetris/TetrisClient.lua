@@ -10,6 +10,7 @@ local AudioManager = require("EnvLua.Client.Tetris.Audio.AudioManager")
 local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
 local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
+local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 
 local TetrisClient = {}
@@ -349,6 +350,7 @@ function TetrisClient:Init()
             if selfRef.ui then selfRef.ui:SetLang(lang) end
             if selfRef.soundPanel then selfRef.soundPanel:RefreshLang() end  -- 声音面板两行名字同步
             if selfRef.loadingPanel then selfRef.loadingPanel:RefreshLang() end  -- loading_text 同步
+            if selfRef.startPanel then selfRef.startPanel:RefreshLang() end      -- 开始界面三语图片同步
         end,
         fallbackOpen = function()
             selfRef:_snapshotLang()
@@ -378,6 +380,31 @@ function TetrisClient:Init()
     self.loadingPanel = LoadingPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
     })
+
+    -- [StartPanel] 客户端资源开始界面：动态 UMG 负责 8 个入口，签到/成就暂为占位。
+    -- 旧预置开始面板仅在资源未注册时由 ClientUI:ShowStart() 显示。
+    self.startPanel = StartPanelClient:new(self.host, {
+        -- 暂无豆子数据源，不写 dou_value，保留 UMG 预置文本
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onStart = function() selfRef:_onStartGame() end,
+        onRank = function()
+            if selfRef.ui then selfRef.ui:OpenLeaderboard() end
+        end,
+        onLang = function()
+            if selfRef.langPanel then selfRef.langPanel:Open() end
+        end,
+        onHelp = function()
+            if selfRef.ui then selfRef.ui:ShowDetailHelp() end
+        end,
+        onSound = function()
+            selfRef:_snapshotSound()
+            if selfRef.soundPanel then selfRef.soundPanel:Open() end
+        end,
+        onSkin = function()
+            if selfRef._openSkinPanel then selfRef:_openSkinPanel() end
+        end,
+    })
+    if self.ui then self.ui.startPanelDynamic = self.startPanel:HasDynamicPanel() end
 
     -- 流程按钮注册
     self:_registerFlowButtons()
@@ -498,7 +525,10 @@ function TetrisClient:_registerFlowButtons()
     end
 
     bind(H.BtnClose, function()
+        local dynamic = self.startPanel and self.startPanel:HasDynamicPanel()
+        self.ui.startPanelDynamic = dynamic
         self.ui:OnPrepareClosed()   -- 进入开始界面（BGM 由 ShowStart 内部的 onStartScreen 回调起播）
+        if self.startPanel then self.startPanel:Show() end
     end)
     bind(D.OpenBtn, function() self.ui:ShowDetailHelp() end)
     bind(D.BtnClose, function() self.ui:CloseDetailHelp() end)
@@ -542,6 +572,7 @@ function TetrisClient:_registerFlowButtons()
             self.ui:SetLang(lang)  -- [P9] 只切界面语言，关闭语言界面时对比快照再决定是否写存档
             if self.soundPanel then self.soundPanel:RefreshLang() end  -- [SoundPanel] 动态面板两行名字同步多语言
             if self.loadingPanel then self.loadingPanel:RefreshLang() end  -- [LoadingPanel] loading_text 同步
+            if self.startPanel then self.startPanel:RefreshLang() end      -- [StartPanel] 三语图片同步
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -559,6 +590,7 @@ function TetrisClient:_onStartGame()
     self._allReadyHandled = false   -- 新一局：允许再次处理全员就绪广播
     self:_requestModeInfo(4)        -- [P7] 点开始时刷新权威模式（此时玩家已生成，避免开局早期误判）
     self.ui:OnStartClicked()
+    if self.startPanel then self.startPanel:Hide() end   -- 隐藏动态开始界面
     -- [P7 模式分流] 真人对战跳过 AI 难度面板直接进技能选择；单人才显示（Config.AI.Enabled 回归为功能总开关）
     if (not self:IsVersusMode()) and Config.AI and Config.AI.Enabled then
         self.ui:ShowAIDifficulty()
@@ -752,6 +784,7 @@ function TetrisClient:_onSettleExit()
     -- 对局清理（服务端胜负上报已由 Battle 的 _settle 完成）
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
     self.ui:OnExitClicked()
+    if self.startPanel then self.startPanel:Show() end   -- 结算退出回开始界面
     self.phase = "prepare"
 end
 
@@ -803,6 +836,7 @@ function TetrisClient:OnDestroy()
     if self.soundPanel then self.soundPanel:Destroy(); self.soundPanel = nil end
     if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
     if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
+    if self.startPanel then self.startPanel:Destroy(); self.startPanel = nil end
 end
 
 return TetrisClient

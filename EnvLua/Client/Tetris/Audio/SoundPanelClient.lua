@@ -15,6 +15,7 @@
 --
 -- 关键做法：文本/显隐/交互全部走 widget 对象方法（不需要 UUID），只有 AddVPEvent 第4参按 UUID 过滤。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
+local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 
 local SoundPanelClient = {}
 SoundPanelClient.__index = SoundPanelClient
@@ -90,7 +91,7 @@ function SoundPanelClient:_showAll()
     local canvas = self.canvas
     if not canvas then return end
     pcall(function() canvas:SetVisible(true) end)
-    pcall(function() canvas:SetZOrder(9999) end)
+    UILayers.Apply(canvas, "Panel")
 
     local okRoot, root = pcall(function() return canvas:GetRootWidget() end)
     if okRoot and root then setVisible(root, true) end
