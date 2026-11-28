@@ -109,7 +109,6 @@ function AudioManager:_loopBGM()
         self.bgmUUID = AudioAPI.PlayAudio(self.ps, r, BGM_LOOP_SEC, self.bgmVolume, true, false, self.ps)
     end)
     self:_scheduleBGMLoop()
-    print("[Audio] BGM 循环重播 key=" .. tostring(self.bgmKey) .. " uuid=" .. tostring(self.bgmUUID))
 end
 
 ---@return boolean 是否成功起播（供 _ensureBGM 判断是否需要重试）
@@ -146,8 +145,6 @@ function AudioManager:StartBGM(key)
         self.bgmUUID = AudioAPI.PlayAudio(self.ps, r, BGM_LOOP_SEC, self.bgmVolume, true, false, self.ps)
     end)
     local ok = self.bgmUUID ~= nil
-    print("[Audio] StartBGM key=" .. tostring(self.bgmKey) .. " uuid=" .. tostring(self.bgmUUID) ..
-        " ok=" .. tostring(ok))
     if ok then self:_scheduleBGMLoop() end
     return ok
 end
@@ -166,7 +163,11 @@ function AudioManager:StopBGM()
 end
 
 -- ===== 音量（±Step，clamp 0~1；BGM 改音量停旧重播） =====
-local function clamp(v) if v < 0 then return 0 elseif v > 1 then return 1 end return v end
+-- 量化到 2 位小数：0.8+0.1=0.899999... 会显示成 89%，四舍五入回 0.9 根治累积误差
+local function clamp(v)
+    if v < 0 then return 0 elseif v > 1 then return 1 end
+    return math.floor(v * 100 + 0.5) / 100
+end
 
 -- 绝对值设置音量（读档后按存档数值应用；BGM 改值才停旧重播，避免无谓重启）
 function AudioManager:SetVolume(kind, value)

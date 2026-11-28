@@ -426,8 +426,8 @@ end
 function ClientUI:RefreshSoundText()
     local S = Config.SoundSettings or {}
     local v = (self.deps.getVolumes and self.deps.getVolumes()) or {}
-    if S.BgmText then self:Text(S.BgmText, tostring(math.floor((v.bgm or 0) * 100)) .. "%") end
-    if S.SfxText then self:Text(S.SfxText, tostring(math.floor((v.sfx or 0) * 100)) .. "%") end
+    if S.BgmText then self:Text(S.BgmText, tostring(math.floor((v.bgm or 0) * 100 + 0.5)) .. "%") end
+    if S.SfxText then self:Text(S.SfxText, tostring(math.floor((v.sfx or 0) * 100 + 0.5)) .. "%") end
 end
 
 -- 技能选择控件全集（与历史 TetrisSkillSelect:WidgetIDs() 一致；均为平级控件）

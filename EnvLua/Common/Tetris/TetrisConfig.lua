@@ -1788,6 +1788,10 @@ TetrisConfig.Audio = {
 --   BgmText/SfxText 显示当前音量百分比的文本（可选，未放置则跳过）
 TetrisConfig.SoundSettings = {
     Enabled = true,    -- 开关：控件已放置，启用本面板
+    -- [客户端资源面板] 声音界面已做成 UMG 资源（audiopanel），点击入口时由客户端本地加载生成。
+    -- 在 WOW Editor 注册该 UMG/UMGCanvas + update preset 后，把 AssetRef key 填到这里；
+    -- key 为 nil/未注册时自动回退到下方预置 CustomUI 面板。
+    ClientPanelKey = "52_UMGCanvasPreset_23643900678115017",
     PanelKey = ci("1_CreativeInstance_23643901336117929"),   -- 面板容器
     BtnClose = ci("1_CreativeInstance_23643899277285886"),   -- 关闭（仅收起面板，不改音量）
     BtnBgmDown = ci("1_CreativeInstance_23643900208512335"), -- 减少 背景音乐音量

@@ -7,6 +7,7 @@
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local ClientUI = require("EnvLua.Client.Tetris.UI.ClientUI")
 local AudioManager = require("EnvLua.Client.Tetris.Audio.AudioManager")
+local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 
 local TetrisClient = {}
@@ -307,6 +308,38 @@ function TetrisClient:Init()
         end,
     })
 
+    -- [SoundPanel] 客户端资源声音面板：点击入口时本地加载 UMG 资源（audiopanel），
+    -- 未注册资源时自动回退到 ClientUI 的预置 CustomUI 面板。
+    self.soundPanel = SoundPanelClient:new(self.host, {
+        adjustVolume = function(kind, delta)
+            if not selfRef.audio then return end
+            if kind == "bgm" then selfRef.audio:AdjustBGM(delta) else selfRef.audio:AdjustSFX(delta) end
+        end,
+        getVolumes = function()
+            if not selfRef.audio then return { bgm = 0.6, sfx = 0.6 } end
+            return { bgm = selfRef.audio.bgmVolume or 0.6, sfx = selfRef.audio.sfxVolume or 0.6 }
+        end,
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        getPlayerState = function() return selfRef.ps end,   -- 动态面板写控件/打开按钮交互需具体 PlayerState
+        fallbackOpen = function()
+            if selfRef.ui then selfRef.ui:ShowSoundPanel() end
+        end,
+        onOpen = function()
+            -- 与旧面板一致：记录来源界面，关闭时恢复（从对局中打开尤其重要）
+            if selfRef.ui and selfRef.ui.screen ~= "sound" then
+                selfRef.ui._soundPrevScreen = selfRef.ui.screen
+                selfRef.ui.screen = "sound"
+            end
+        end,
+        onClose = function()
+            if selfRef.ui and selfRef.ui.screen == "sound" and selfRef.ui._soundPrevScreen then
+                selfRef.ui.screen = selfRef.ui._soundPrevScreen
+            end
+            if selfRef.ui then selfRef.ui._soundPrevScreen = nil end
+            selfRef:_flushSoundOnClose()   -- 音量变化写存档（与旧面板关闭一致）
+        end,
+    })
+
     -- 流程按钮注册
     self:_registerFlowButtons()
     -- 关闭按钮默认隐藏（编辑器端也把它设为默认隐藏，这里代码兜底）：
@@ -436,12 +469,12 @@ function TetrisClient:_registerFlowButtons()
     bind(A.BtnHard, function() self:_onDifficulty("Hard") end)
     bind(SD.OpenBtn, function()
         self:_snapshotSound()
-        self.ui:ShowSoundPanel()
+        if self.soundPanel then self.soundPanel:Open() end
     end)
     -- [声音] 游戏界面内的声音入口按钮：同样打开声音面板（原来只配了显隐，忘了绑点击）
     bind(SD.GameOpenBtn, function()
         self:_snapshotSound()
-        self.ui:ShowSoundPanel()
+        if self.soundPanel then self.soundPanel:Open() end
     end)
     bind(SD.BtnClose, function()
         self.ui:HideSoundPanel()
@@ -465,6 +498,7 @@ function TetrisClient:_registerFlowButtons()
         local lang = i
         bind(id, function()
             self.ui:SetLang(lang)  -- [P9] 只切界面语言，关闭语言界面时对比快照再决定是否写存档
+            if self.soundPanel then self.soundPanel:RefreshLang() end  -- [SoundPanel] 动态面板两行名字同步多语言
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -718,6 +752,7 @@ end
 
 function TetrisClient:OnDestroy()
     self:OnRoundEnd()
+    if self.soundPanel then self.soundPanel:Destroy(); self.soundPanel = nil end
 end
 
 return TetrisClient

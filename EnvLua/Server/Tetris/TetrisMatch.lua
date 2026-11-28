@@ -770,9 +770,6 @@ function TetrisMatch:TryStartGameplay()
 
     -- 进局时再次确认 BGM：菜单阶段已按默认/已选难度播起，此处同 id 不重切（无间隙）；
     -- 若菜单阶段因故未播，这里也会补全启动。
-    do
-        print(string.format("[Tetris][Sound][DEBUG] TryStartGameplay 再次确认 BGM：bgmId=%s", tostring(self:PickBGMId())))
-    end
     self:RefreshBGM()
 
     -- ② 游戏 UI 就绪后，再隐藏菜单（技能选择界面 / 玩法选择界面）

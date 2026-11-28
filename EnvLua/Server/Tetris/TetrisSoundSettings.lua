@@ -67,26 +67,17 @@ end
 
 -- 打开面板（对所有参与玩家显示），并刷新音量百分比文本
 function TetrisSoundSettings:OpenForAll(ps)
-    local cfg = cfgOf()
     local ok = self:Available()
-    print(string.format("[Tetris][Sound][DEBUG] OpenForAll 调用 ps=%s Available=%s | Panel=%s Close=%s BgmD=%s BgmU=%s SfxD=%s SfxU=%s",
-        tostring(ps), tostring(ok),
-        tostring(cfg.PanelKey), tostring(cfg.BtnClose), tostring(cfg.BtnBgmDown), tostring(cfg.BtnBgmUp),
-        tostring(cfg.BtnSfxDown), tostring(cfg.BtnSfxUp)))
-    if not ok then
-        print("[Tetris][Sound][DEBUG] 因 Available=false 直接返回（检查 Enabled 与 6 个核心控件是否都填了 UUID）")
-        return
-    end
+    if not ok then return end
     self:ShowAll(true)
     self:RefreshText()
-    print("[Tetris][Sound][DEBUG] 面板已 ShowAll(true)，玩家数=" .. tostring(#self.players))
 end
 
 -- 音量百分比文本（控件可选；未配置则跳过）
 function TetrisSoundSettings:RefreshText()
     local cfg = cfgOf()
-    local sfxPct = math.floor(TetrisAudio.GetSFXVolume() * 100)
-    local bgmPct = math.floor(TetrisAudio.GetBGMVolume() * 100)
+    local sfxPct = math.floor(TetrisAudio.GetSFXVolume() * 100 + 0.5)
+    local bgmPct = math.floor(TetrisAudio.GetBGMVolume() * 100 + 0.5)
     for _, ps in ipairs(self.players) do
         if cfg.SfxText then
             pcall(function() CustomUIAPI.SetTextContent(ps, cfg.SfxText, tostring(sfxPct) .. "%") end)
@@ -107,9 +98,6 @@ function TetrisSoundSettings:RegisterButtons()
     end
     local cfg = cfgOf()
     local selfRef = self
-    print(string.format("[Tetris][Sound][DEBUG] RegisterButtons: Panel=%s Close=%s BgmD=%s BgmU=%s SfxD=%s SfxU=%s BgmTxt=%s SfxTxt=%s players=%d",
-        tostring(cfg.PanelKey), tostring(cfg.BtnClose), tostring(cfg.BtnBgmDown), tostring(cfg.BtnBgmUp),
-        tostring(cfg.BtnSfxDown), tostring(cfg.BtnSfxUp), tostring(cfg.BgmText), tostring(cfg.SfxText), #self.players))
     local function bind(id, fn)
         if id ~= nil then
             self.owner:AddVPEvent(self.clickEventId, function(_self, ps)
@@ -136,17 +124,13 @@ function TetrisSoundSettings:RegisterButtons()
     end
     -- 初始全部隐藏，避免编辑器默认可见导致残留
     self:ShowAll(false)
-    print("[Tetris][Sound][DEBUG] 声音控制按钮已注册（关闭/BGM±/音效±），交互已开启")
 end
 
 -- 注册「打开声音面板」入口按钮（控件需在编辑器预放置；点击 → 显示面板）
 function TetrisSoundSettings:RegisterOpenBtn()
     if self._openReg then return end
     local cfg = cfgOf()
-    if not cfg or cfg.OpenBtn == nil then
-        print("[Tetris][Sound][DEBUG] RegisterOpenBtn 跳过：OpenBtn=nil（未配置打开入口按钮）")
-        return
-    end
+    if not cfg or cfg.OpenBtn == nil then return end
     self._openReg = true
     local selfRef = self
     -- 显式开启入口按钮交互（按钮需可点击才收得到 CustomUIClicked）
@@ -154,10 +138,8 @@ function TetrisSoundSettings:RegisterOpenBtn()
         pcall(function() CustomUIAPI.SetWidgetInteraction(p, cfg.OpenBtn, true) end)
     end
     self.owner:AddVPEvent(self.clickEventId, function(_self, ps)
-        print(string.format("[Tetris][Sound][DEBUG] OpenBtn 被点击 ps=%s（clickEventId=%s）", tostring(ps), tostring(selfRef.clickEventId)))
         selfRef:OpenForAll(ps)
     end, selfRef, cfg.OpenBtn, nil)
-    print(string.format("[Tetris][Sound][DEBUG] 「打开声音面板」入口按钮已注册 OpenBtn=%s 玩家数=%d", tostring(cfg.OpenBtn), #self.players))
     -- 游戏界面内的「打开声音面板」入口按钮：占位为 nil 时跳过；点击同样打开面板（与开始界面 OpenBtn 行为一致）
     if cfg.GameOpenBtn ~= nil then
         for _, p in ipairs(self.players) do
@@ -166,7 +148,6 @@ function TetrisSoundSettings:RegisterOpenBtn()
         self.owner:AddVPEvent(self.clickEventId, function(_self, ps)
             selfRef:OpenForAll(ps)
         end, selfRef, cfg.GameOpenBtn, nil)
-        print(string.format("[Tetris][Sound][DEBUG] 游戏界面「打开声音面板」入口按钮已注册 GameOpenBtn=%s", tostring(cfg.GameOpenBtn)))
     end
 end
 
