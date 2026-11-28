@@ -159,18 +159,29 @@ end
 -- 官方标准按钮绑定：uuid 必须 number（string 会静默不匹配）
 function StartPanelClient:_bindButton(name, fn)
     local w = self.widgets[name]
-    if not w then return end
+    if not w then
+        print("[StartPanel][DIAG] 绑定跳过：控件未找到 name=" .. name)
+        return
+    end
     local okU, uuid = pcall(function() return w:GetInstanceUUID() end)
     local n = okU and tonumber(uuid) or nil
-    if not n then return end
-    self.host:AddVPEvent(EV_CLICK, function(_self, _ps)
-        fn()
-    end, self, n)
+    if not n then
+        print("[StartPanel][DIAG] 绑定跳过：UUID 非数字 name=" .. name .. " uuid=" .. tostring(uuid))
+        return
+    end
+    local okB = pcall(function()
+        self.host:AddVPEvent(EV_CLICK, function(_self, _ps)
+            print("[StartPanel][DIAG] 按钮点击触发 name=" .. name .. " uuid=" .. tostring(n))
+            fn()
+        end, self, n)
+    end)
+    print("[StartPanel][DIAG] 绑定 name=" .. name .. " uuid=" .. tostring(n) .. " ok=" .. tostring(okB))
 end
 
 function StartPanelClient:_build()
     for _, b in ipairs(BTNS) do
         self:_bindButton(b.name, function()
+            print("[StartPanel][DIAG] 入口回调 name=" .. b.name .. " key=" .. b.key)
             local fn = self.deps[b.key]
             if fn then
                 fn()

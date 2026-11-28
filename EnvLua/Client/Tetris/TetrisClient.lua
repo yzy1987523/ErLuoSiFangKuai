@@ -14,7 +14,11 @@ local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
 local RankPanelClient = require("EnvLua.Client.Tetris.UI.RankPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
 local DressPanel = require("EnvLua.Client.Tetris.UI.DressPanel")
+local SkillSelectPanelClient = require("EnvLua.Client.Tetris.UI.SkillSelectPanelClient")
+local AIDifficultyPanelClient = require("EnvLua.Client.Tetris.UI.AIDifficultyPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
+
+print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
 
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
@@ -225,6 +229,8 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         if self.loadingPanel then self.loadingPanel:RefreshLang() end
         if self.startPanel then self.startPanel:RefreshLang() end
         if self.rankPanel then self.rankPanel:RefreshLang() end
+        if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
+        if self.aiPanel then self.aiPanel:RefreshLang() end
     end
     if self.audio then
         if type(bgm) == "number" then self.audio:SetVolume("bgm", bgm) end
@@ -360,6 +366,8 @@ function TetrisClient:Init()
             if selfRef.loadingPanel then selfRef.loadingPanel:RefreshLang() end  -- loading_text 同步
             if selfRef.startPanel then selfRef.startPanel:RefreshLang() end      -- 开始界面三语图片同步
             if selfRef.rankPanel then selfRef.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
+            if selfRef.skillSelectPanel then selfRef.skillSelectPanel:RefreshLang() end
+            if selfRef.aiPanel then selfRef.aiPanel:RefreshLang() end
         end,
         fallbackOpen = function()
             selfRef:_snapshotLang()
@@ -408,6 +416,7 @@ function TetrisClient:Init()
             if selfRef.ui then selfRef.ui:ShowDetailHelp() end
         end,
         onSound = function()
+            print("[DIAG][Flow] onSound 入口回调触发（动态开始界面 startbtn_3）")
             selfRef:_snapshotSound()
             if selfRef.soundPanel then selfRef.soundPanel:Open() end
         end,
@@ -416,6 +425,18 @@ function TetrisClient:Init()
         end,
     })
     if self.ui then self.ui.startPanelDynamic = self.startPanel:HasDynamicPanel() end
+
+    -- [SkillSelectPanel] 客户端技能选择界面：动态 UMG 负责 2 个技能框显示；选中/就绪流程仍走 ClientUI
+    self.skillSelectPanel = SkillSelectPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onChoose = function(index) selfRef:_onSkillSlot(index) end,
+    })
+
+    -- [AIDifficultyPanel] 客户端 AI 难度选择界面：动态 UMG 负责 3 个难度按钮；选中流程仍走 _onDifficulty
+    self.aiPanel = AIDifficultyPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onDifficulty = function(level) selfRef:_onDifficulty(level) end,
+    })
 
     -- [RankPanel] 客户端资源排行榜：数据仍走现有 RPC，动态 UMG 负责显示 10 行 + 表头 + 页签
     self.rankPanel = RankPanelClient:new(self.host, {
@@ -548,10 +569,16 @@ function TetrisClient:_registerFlowButtons()
     local ST = Config.Settle or {}
 
     -- 绑定时跳过 nil ID（控件未在编辑器放置时 ci() 返回 nil），避免 table index is nil 崩溃。
-    -- [止损] 恢复基线写法：回调不接参数、不判断点击者、不打印，避免任何额外干预点击派发。
+    -- [诊断] 仅打印，不改变回调签名/过滤参数，避免干预点击派发。
     local function bind(id, fn)
-        if type(id) ~= "number" then return end
-        self.host:AddVPEvent(EV_CLICK, function() fn() end, self, id, nil)
+        if type(id) ~= "number" then
+            print("[DIAG][Flow] bind 跳过：id 非 number=" .. tostring(id))
+            return
+        end
+        self.host:AddVPEvent(EV_CLICK, function()
+            print("[DIAG][Flow] 预置按钮点击 id=" .. tostring(id))
+            fn()
+        end, self, id, nil)
         self._flowButtons[#self._flowButtons + 1] = id
     end
 
@@ -569,10 +596,11 @@ function TetrisClient:_registerFlowButtons()
     bind(A.BtnNormal, function() self:_onDifficulty("Normal") end)
     bind(A.BtnHard, function() self:_onDifficulty("Hard") end)
     bind(SD.OpenBtn, function()
+        print("[DIAG][Flow] SD.OpenBtn 声音入口回调触发（旧预置面板）")
         self:_snapshotSound()
         if self.soundPanel then self.soundPanel:Open() end
     end)
-    -- [声音] 游戏界面内的声音入口按钮：同样打开声音面板（原来只配了显隐，忘了绑点击）
+    -- [声音] 游戏界面内的声音入口按钮：同样打开声音面板
     bind(SD.GameOpenBtn, function()
         self:_snapshotSound()
         if self.soundPanel then self.soundPanel:Open() end
@@ -614,6 +642,8 @@ function TetrisClient:_registerFlowButtons()
             if self.loadingPanel then self.loadingPanel:RefreshLang() end  -- [LoadingPanel] loading_text 同步
             if self.startPanel then self.startPanel:RefreshLang() end      -- [StartPanel] 三语图片同步
             if self.rankPanel then self.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
+            if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
+            if self.aiPanel then self.aiPanel:RefreshLang() end
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -633,8 +663,23 @@ function TetrisClient:_onStartGame()
     self.ui:OnStartClicked()
     if self.startPanel then self.startPanel:Hide() end   -- 隐藏动态开始界面
     -- [P7 模式分流] 真人对战跳过 AI 难度面板直接进技能选择；单人才显示（Config.AI.Enabled 回归为功能总开关）
+    print("[DIAG][Flow] 点开始 versus=" .. tostring(self:IsVersusMode()) ..
+          " aiEnabled=" .. tostring(Config.AI and Config.AI.Enabled) ..
+          " aiDynamic=" .. tostring(self.aiPanel and self.aiPanel:HasDynamicPanel()) ..
+          " skillDynamic=" .. tostring(self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel()))
     if (not self:IsVersusMode()) and Config.AI and Config.AI.Enabled then
-        self.ui:ShowAIDifficulty()
+        if self.aiPanel and self.aiPanel:HasDynamicPanel() then
+            print("[DIAG][Flow] → 显示动态 AI 面板")
+            self.ui:_goto("difficulty", function() self.aiPanel:Show() end)
+        else
+            print("[DIAG][Flow] → 显示旧预置 AI 面板")
+            self.ui:ShowAIDifficulty()
+        end
+    elseif self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
+        -- 动态面板：抽 2 个技能并同步给 ClientUI，选中回调仍走 _onSkillSlot → ui:OnSkillChosen
+        local picked = self.skillSelectPanel:DrawSkills()
+        if self.ui then self.ui.selectedSkills = picked end
+        self.skillSelectPanel:Show()
     else
         self.ui:ShowSkillSelect()
     end
@@ -659,12 +704,32 @@ function TetrisClient:_onDifficulty(name)
     self.aiLevelKey = name              -- 保存难度 key，显示时按当前语言现取角色名
     self.aiQuality = level.Quality or 0.8
     self.aiName = self:GetAIName()
-    self.ui:OnDifficultyChosen()
+    print("[DIAG][Flow] 选难度 name=" .. tostring(name) ..
+          " aiVisible=" .. tostring(self.aiPanel and self.aiPanel.visible) ..
+          " skillDynamic=" .. tostring(self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel()))
+    if self.aiPanel and self.aiPanel.visible then self.aiPanel:Hide() end
+    if self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
+        -- 动态技能面板：只隐藏旧 AI 预置面板，不调 OnDifficultyChosen（它会显示旧技能面板）
+        local A = Config.AI or {}
+        if self.ui then
+            self.ui:Show(A.PanelKey, false)
+            self.ui:Show(A.BtnEasy, false)
+            self.ui:Show(A.BtnNormal, false)
+            self.ui:Show(A.BtnHard, false)
+            self.ui.selectedSkills = self.skillSelectPanel:DrawSkills()
+        end
+        self.skillSelectPanel:Show()
+    else
+        self.ui:OnDifficultyChosen()
+    end
 end
 
 function TetrisClient:_onSkillSlot(index)
     local key = self.ui:OnSkillChosen(index)
     if not key then return end
+    if self.skillSelectPanel and self.skillSelectPanel.visible then
+        self.skillSelectPanel:ShowWaitHint()
+    end
     self.selectedSkill = key
     -- 选完技能通知服务端隐藏 Mask 场景对象（ToggleInstanceVisible 是 ServerOnly，只能在服务端做）
     pcall(function()
@@ -726,6 +791,7 @@ function TetrisClient:OnAllReady(gen)
     print("[P7][Ready][Client] AllReady 收到 gen=" .. tostring(gen) ..
         " → 新代号=" .. tostring(self._readyGen))
     self.ui:OnAllReady()                              -- ① 隐藏等待提示 + 技能选择面板
+    if self.skillSelectPanel then self.skillSelectPanel:Hide() end
     -- ② 动态 loading 资源可用时由 LoadingPanelClient 负责遮罩/进度条/多语言文本，
     --    ClientUI 只做 HUD/临时提示等旁支；资源未注册则整块回退旧预置面板。
     local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
@@ -882,6 +948,8 @@ function TetrisClient:OnDestroy()
     if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
     if self.startPanel then self.startPanel:Destroy(); self.startPanel = nil end
     if self.rankPanel then self.rankPanel:Destroy(); self.rankPanel = nil end
+    if self.skillSelectPanel then self.skillSelectPanel:Destroy(); self.skillSelectPanel = nil end
+    if self.aiPanel then self.aiPanel:Destroy(); self.aiPanel = nil end
 end
 
 return TetrisClient

@@ -1133,6 +1133,15 @@ TetrisConfig.SkillBigTipImages = {
 -- 若想「只保留技能选择、跳过玩法选择」，把 TetrisConfig.ModeSelect.Enabled 设为 false 即可。
 TetrisConfig.SkillSelect = {
     Enabled = true,
+    -- [客户端资源面板] 技能选择界面：UMG Preset，由客户端 ClientLoadUMGResAsync 加载生成
+    ClientPanelKey = "51_UMGPreset_CustomAsset-3-3452-8b187c300a850affe1640adc5f5ffeb8ae6f61892a6fb365a357dce041805f42",
+    -- 三语图：控件名 → {zh, en, ar} 的 ImagePreset key。
+    -- skillpanel_title=图片标题；技能选择按钮X=图片按钮（与 AI 难度按钮共用同一套三语图）。
+    LangImages = {
+        skillpanel_title = { "23_ImagePreset_181442321433406", "23_ImagePreset_181444498367442", "23_ImagePreset_181441331199460" },
+        ["技能选择按钮2"] = { "23_ImagePreset_181442823934602", "23_ImagePreset_181443015301493", "23_ImagePreset_181441210110636" },
+        ["技能选择按钮4"] = { "23_ImagePreset_181442823934602", "23_ImagePreset_181443015301493", "23_ImagePreset_181441210110636" },
+    },
     TimeoutSec = 20,                -- 无人选择时的超时秒数，超时按 DefaultSkill 开局
     DefaultSkill = "SK02",          -- 超时 / 跳过选择时的兜底技能（填 Skills 里的 key）
     ApplyImageToSkillIcon = true,    -- 进入游戏后，把局内技能 icon 图片控件替换为所选技能图片
@@ -1600,6 +1609,20 @@ TetrisConfig.AI = {
     BtnEasy   = ci("1_CreativeInstance_23643900012158637"),  -- 难度按钮：简单
     BtnNormal = ci("1_CreativeInstance_23643899828974623"),  -- 难度按钮：普通
     BtnHard   = ci("1_CreativeInstance_23643901829603942"),  -- 难度按钮：困难
+
+    -- [客户端资源面板] AI 难度选择界面：CanvasPreset，由客户端 ClientLoadUMGResAsync 加载生成
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-2065-b1267d1089821aa3b486276c36e542fa61a222a99351911d95de9cfe894c9533",
+    -- 三语图：控件名 → {zh, en, ar} 的 ImagePreset key（img=SetImageContent，btn=SetButton*Image）
+    -- 按钮沿用 LangUI.Contents 第22~24项那套三语图；标题/背景三语图由用户提供。
+    LangImages = {
+        aipanel_title  = { "23_ImagePreset_181443174655495", "23_ImagePreset_181444410701814", "23_ImagePreset_181445186305841" },
+        aipanel_back_0 = { "23_ImagePreset_181443899621250", "23_ImagePreset_181441887422676", "23_ImagePreset_181443930627259" },
+        aipanel_back_1 = { "23_ImagePreset_181444518089899", "23_ImagePreset_181441061446238", "23_ImagePreset_181442862257922" },
+        aipanel_back_2 = { "23_ImagePreset_181443710686977", "23_ImagePreset_181441247688051", "23_ImagePreset_181442462909476" },
+        ["选择难度1"] = { "23_ImagePreset_181442823934602", "23_ImagePreset_181443015301493", "23_ImagePreset_181441210110636" },
+        ["选择难度2"] = { "23_ImagePreset_181442823934602", "23_ImagePreset_181443015301493", "23_ImagePreset_181441210110636" },
+        ["选择难度3"] = { "23_ImagePreset_181442823934602", "23_ImagePreset_181443015301493", "23_ImagePreset_181441210110636" },
+    },
 
     -- 各难度对应的 AI 落子质量（0~1）：1=始终最优（困难）；越低越常以随机落点代替最优（越弱）。
     -- 影响 AI 强度，不影响下落速度（速度由重力区间决定）。
