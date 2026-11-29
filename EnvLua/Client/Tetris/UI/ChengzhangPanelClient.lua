@@ -202,9 +202,9 @@ function ChengzhangPanelClient:RefreshLevel()
             local lv = item.level or 0
             setText(titleW, "Lv " .. tostring(lv))   -- 注意空格，不用多语言
             if item.imageKey then setImg(iconW, item.imageKey) end
-            -- line_X：头像/背景类不显示（连背景图一起隐藏）；其他显示奖励名（如豆 x1000）
+            -- line_X：头像/背景/方块皮肤类不显示（连背景图一起隐藏）；其他显示奖励名（如豆 x1000）
             local rewardZh = Progress.Text(item.reward, 1) or ""
-            local hideType = rewardZh:find("头像", 1, true) or rewardZh:find("背景", 1, true)
+            local hideType = rewardZh:find("头像", 1, true) or rewardZh:find("背景", 1, true) or rewardZh:find("方块皮肤", 1, true)
             local showLine = not hideType
             setVisible(lineW, showLine)
             setOpacity(lineW, showLine and 1.0 or 0.0)
