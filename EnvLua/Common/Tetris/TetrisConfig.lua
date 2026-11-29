@@ -1590,6 +1590,11 @@ TetrisConfig.Yazhu = {
     LangImages = {},
 }
 
+-- [客户端资源面板] 成长界面 chengzhangpanel（成就 11 项/每页 3 项 + 等级 10 级/每页 4 项，本期只展示）。
+TetrisConfig.AchievementUI = {
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-16026-1a2ff1f76bb85db327919be1a6fd05df9a537047a53acd7fb3684171003a9c64",
+}
+
 -- 客户端动态 UMG 面板层级：数值越大越靠前；开始界面 < 浮层面板 < loading 遮罩。
 TetrisConfig.UILayers = {
     Start   = 100,

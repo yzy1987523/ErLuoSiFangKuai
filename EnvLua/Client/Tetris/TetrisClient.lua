@@ -18,6 +18,7 @@ local SkillSelectPanelClient = require("EnvLua.Client.Tetris.UI.SkillSelectPanel
 local AIDifficultyPanelClient = require("EnvLua.Client.Tetris.UI.AIDifficultyPanelClient")
 local YazhuPanelClient = require("EnvLua.Client.Tetris.UI.YazhuPanelClient")
 local HelpPanelClient = require("EnvLua.Client.Tetris.UI.HelpPanelClient")
+local ChengzhangPanelClient = require("EnvLua.Client.Tetris.UI.ChengzhangPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
@@ -240,6 +241,7 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         if self.aiPanel then self.aiPanel:RefreshLang() end
         if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
         if self.helpPanel then self.helpPanel:RefreshLang() end
+        if self.chengzhangPanel then self.chengzhangPanel:RefreshLang() end
     end
     if self.audio then
         if type(bgm) == "number" then self.audio:SetVolume("bgm", bgm) end
@@ -436,6 +438,9 @@ function TetrisClient:Init()
                 selfRef.ui:ShowDetailHelp()
             end
         end,
+        onAchieve = function()
+            if selfRef.chengzhangPanel then selfRef.chengzhangPanel:Open() end
+        end,
         onSound = function()
             print("[DIAG][Flow] onSound 入口回调触发（动态开始界面 startbtn_3）")
             selfRef:_snapshotSound()
@@ -457,6 +462,12 @@ function TetrisClient:Init()
     self.aiPanel = AIDifficultyPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onDifficulty = function(level) selfRef:_onDifficulty(level) end,
+    })
+
+    -- [ChengzhangPanel] 客户端成长界面：动态 UMG 负责成就/等级两页翻页（本期只展示）
+    self.chengzhangPanel = ChengzhangPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onClose = function() end,
     })
 
     -- [HelpPanel] 客户端详细帮助界面：动态 UMG 负责 3 页（技能/道具/操作）+ 页签切换
@@ -692,6 +703,7 @@ function TetrisClient:_registerFlowButtons()
             if self.aiPanel then self.aiPanel:RefreshLang() end
             if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
             if self.helpPanel then self.helpPanel:RefreshLang() end
+            if self.chengzhangPanel then self.chengzhangPanel:RefreshLang() end
         end)
     end
     for i, id in ipairs(S.SlotButtons or {}) do
@@ -1078,6 +1090,7 @@ function TetrisClient:OnDestroy()
     if self.aiPanel then self.aiPanel:Destroy(); self.aiPanel = nil end
     if self.yazhuPanel then self.yazhuPanel:Destroy(); self.yazhuPanel = nil end
     if self.helpPanel then self.helpPanel:Destroy(); self.helpPanel = nil end
+    if self.chengzhangPanel then self.chengzhangPanel:Destroy(); self.chengzhangPanel = nil end
 end
 
 return TetrisClient
