@@ -30,6 +30,8 @@ function ClientGame:new(board, deps)
     -- [特效客户端化] 本地消行特效回调 onClearFx(rows, blastRows, blastFx)，由 Battle 注入指向 ClearFxClient。
     -- ClientGame 仍不直接调引擎 API，只在此抛出表现事件（方块消失瞬间触发）。
     o.onClearFx = deps.onClearFx
+    -- [飘字客户端化 2026-11-29] onScorePopup(rows, delta, combo)，由 Battle 注入指向 ScorePopupClient。
+    o.onScorePopup = deps.onScorePopup
     o.scheduler = deps.scheduler or { After = function(delay, fn) fn() end }
     o.playerKey = deps.playerKey or 0
     o.isAI = deps.isAI == true
@@ -275,9 +277,14 @@ function ClientGame:_startClearSequence(cleared, blastRows, delta)
             if type(self.onClearFx) == "function" then
                 self.onClearFx(rows, blastRows, (not okBlast) and nil or blastFx)
             end
-            -- [飘字修复] 当帧把真实消行数据上报服务端弹 3D 飘字，绕开发散的影子盘。
-            -- 双端协议：P7_ScorePopup(playerKey, rows, delta, combo)，服务端按 key 反推 seat。
+            -- [飘字客户端化 2026-11-29] Client 模式：当帧本地生成 3D 飘字（验证官方 bug 是否修复）；
+            -- 同时仍上报服务端，由服务端广播给【对手客户端】弹对方盘（对手盘数据不在本客户端）。
+            -- 双端协议：P7_ScorePopup(playerKey, rows, delta, combo)，服务端按 key 反推 seat 并广播。
             if delta and delta > 0 then
+                local combo = self.board.combo or 0
+                if type(self.onScorePopup) == "function" then
+                    pcall(function() self.onScorePopup(rows, delta, combo) end)
+                end
                 -- key 若为 0（开局尚未解析），上报前现取一次本地玩家，避免双人时两人都落到 humanSeat。
                 local reportKey = self.playerKey or 0
                 if reportKey == 0 then
@@ -289,12 +296,12 @@ function ClientGame:_startClearSequence(cleared, blastRows, delta)
                 pcall(function()
                     local gs = Game:GetGameState()
                     if gs then
-                        gs:CallServerFunction("P7_ScorePopup", reportKey, rows,
-                            delta, self.board.combo or 0)
+                        gs:CallServerFunction("P7_ScorePopup", reportKey, rows, delta, combo)
                     end
                 end)
-                print("[Popup][Client] 上报消行飘字 key=" .. tostring(reportKey) ..
-                    " rows=" .. tostring(#rows) .. " delta=" .. tostring(delta))
+                print("[Popup][Client] 消行飘字 rows=" .. tostring(#rows) ..
+                    " delta=" .. tostring(delta) .. " combo=" .. tostring(combo) ..
+                    " 本地弹=" .. tostring(type(self.onScorePopup) == "function"))
             end
         end
     end)

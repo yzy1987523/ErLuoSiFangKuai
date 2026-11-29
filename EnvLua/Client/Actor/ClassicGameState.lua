@@ -215,6 +215,16 @@ function ClassicGameState:P7_ClearFx(fromKey, seat, rows, blastRows, blastCols)
     end
 end
 
+-- ===== [飘字客户端化] P7_PopupFx：服务端中转消行飘字给对方客户端本地生成 =====
+-- 参数：fromKey(消行玩家key), seat(0/1), rows, delta, combo。
+-- 消行方自己已本地弹，客户端 Battle:OnPopupFx 内按 fromKey 过滤自己。
+function ClassicGameState:P7_PopupFx(fromKey, seat, rows, delta, combo)
+    local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
+    if okBT and Battle.Current and Battle.Current.OnPopupFx then
+        pcall(Battle.Current.OnPopupFx, Battle.Current, fromKey, seat, rows, delta, combo)
+    end
+end
+
 -- ===== P8：服务端权威 ack（每块重放后的权威 score/lines/over），转给 Battle 对账 =====
 -- [双人修复] 首参 playerKey：multicast 会广播给双方，客户端按 playerKey 过滤，只应用自己的权威结果。
 function ClassicGameState:Auth_Ack(playerKey, seq, score, lines, over)

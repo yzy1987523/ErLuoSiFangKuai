@@ -125,11 +125,13 @@ function TetrisAIDriver:_advanceClear(b)
                         pcall(function() self.host:PlayBlastFxForSeat(oppSeat, blastFx) end)
                     end
                 end
-                -- [飘字] AI 盘也弹 +XX / 连击评价（3D Actor，全员可见）
+                -- [飘字] AI 盘也弹 +XX / 连击评价（Client 模式经服务端广播 fromKey=0，所有客户端本地生成）
                 if type(self.host.PlayScorePopupForSeat) == "function" then
                     local delta = (b.score or 0) - scoreBefore
                     pcall(function()
+                        self.host._popupFromKey = 0   -- AI 无 playerKey，客户端不过滤
                         self.host:PlayScorePopupForSeat(oppSeat, self._fxRows, delta, b.combo or 0)
+                        self.host._popupFromKey = nil
                     end)
                 end
             end

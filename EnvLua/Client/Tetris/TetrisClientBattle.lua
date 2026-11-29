@@ -10,6 +10,7 @@ local Snapshot = require("EnvLua.Common.Tetris.TetrisSnapshot")
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local GarbageFxClient = require("EnvLua.Client.Tetris.GarbageFxClient")
 local ClearFxClient = require("EnvLua.Client.Tetris.ClearFxClient")
+local ScorePopupClient = require("EnvLua.Client.Tetris.ScorePopupClient")
 
 local TetrisClientBattle = {}
 TetrisClientBattle.__index = TetrisClientBattle
@@ -168,6 +169,28 @@ function TetrisClientBattle:OnClearFx(fromKey, seat, rows, blastRows, blastCols)
     end
 end
 
+-- [飘字客户端化 2026-11-29] 服务端广播 P7_PopupFx(fromKey, seat, rows, delta, combo)：
+-- 给【对方客户端】在自己屏幕上弹消行方的飘字（对手盘数据不在消行方客户端，只能服务端中转）。
+-- fromKey == selfKey 时过滤：自己盘的消行已由本地 onScorePopup 当帧弹，避免双份。
+function TetrisClientBattle:OnPopupFx(fromKey, seat, rows, delta, combo)
+    if not ScorePopupClient.IsClientMode() then return end
+    local from = tonumber(fromKey) or 0
+    if from ~= 0 and from == self.selfKey then
+        return
+    end
+    local fxSeat = tonumber(seat)
+    local rend = (fxSeat == self._fxSeatMine) and self.localRenderer
+        or ((fxSeat == self._fxSeatOther) and self.oppRenderer or nil)
+    if not rend then
+        print("[Popup][Client][WARN] P7_PopupFx seat 未匹配 mine=" .. tostring(self._fxSeatMine)
+            .. " other=" .. tostring(self._fxSeatOther) .. " got=" .. tostring(fxSeat))
+        return
+    end
+    print("[Popup][Client] P7_PopupFx from=" .. tostring(from) .. " seat=" .. tostring(fxSeat)
+        .. " delta=" .. tostring(delta) .. " combo=" .. tostring(combo))
+    pcall(function() ScorePopupClient.Show(self.host, rend, rows, delta, combo) end)
+end
+
 -- 一局只结算一次：上报胜负到服务端（胜数榜赢+1输不扣）。
 function TetrisClientBattle:_settle(win, reason)
     if self._settled then return end
@@ -298,6 +321,17 @@ function TetrisClientBattle:Start()
             if type(blastFx) == "table" and #blastFx > 0 then
                 pcall(function() ClearFxClient.PlayColumn(self.localRenderer, blastFx, self.host) end)
             end
+        end,
+        -- [飘字客户端化 2026-11-29] 我方消行当帧本地弹 +XX / 连击评价（renderer=我方盘）
+        onScorePopup = function(rows, delta, combo)
+            if not ScorePopupClient.IsClientMode() then return end
+            if not self.localRenderer then
+                print("[Popup][Client][WARN] onScorePopup 无 localRenderer，跳过")
+                return
+            end
+            pcall(function()
+                ScorePopupClient.Show(self.host, self.localRenderer, rows, delta, combo)
+            end)
         end,
         -- [对战] versus.Send 用冒号调用，首参是 versus 表本身；上报到服务端中转广播
         versus = { Send = function(_, kind, n, fromKey, payload)

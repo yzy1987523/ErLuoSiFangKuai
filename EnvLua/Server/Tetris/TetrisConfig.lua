@@ -345,7 +345,8 @@ TetrisConfig.Score = {
 -- 防闪字：Actor 创建与回收时都把 score 文本置空，且只有文本写进所有玩家 UMG 后才显示。
 TetrisConfig.ScorePopup = {
     Enabled = true,
-    PresetKey = "46_ActorPreset_1269798043",  -- 占位，待替换真实 ActorPreset Key
+    SpawnSide = "Client",                -- [2026-11-29 验证开关·文档] 实际以 ScorePopupClient.SPAWN_SIDE 与 GameState.POPUP_SPAWN_SIDE 两个硬开关为准（防配置未同步）
+    PresetKey = "46_ActorPreset_1269798043",  -- 已在活动工程 AssetRef 注册（2026-11-29 核实）
     ChildName = "score",                  -- 3D 挂件内子级文本控件名（编辑器内命名）
     PoolSize = 2,                         -- 初始预热 2 个；双方共用同一份池（池满仍可新建）
     Duration = 1.7,                       -- 显示时长（秒），到点归还

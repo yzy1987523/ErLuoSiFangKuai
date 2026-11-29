@@ -10,6 +10,9 @@ if not okPQ then TetrisPieceQueue = nil end
 -- [消行飘字] 3D Actor UI（ServerOnly 灌字）：复用旧 TetrisScorePopup 对象池
 local okPopup, TetrisScorePopup = pcall(require, "EnvLua.Server.Tetris.TetrisScorePopup")
 if not okPopup then TetrisScorePopup = nil end
+-- [飘字生成端 2026-11-29] "Client"=客户端本地生成（验证官方 3D 挂件 bug 是否修复），"Server"=原服务端生成。
+-- 用代码内硬开关，避免 Common 配置未同步导致双端重复生成（历史踩坑）。
+local POPUP_SPAWN_SIDE = "Client"
 -- [结算] 触发引擎胜负/积分/队伍 Domain API 注入（均 ServerOnly，须在服务端脚本 require）
 pcall(require, "EnvLua.Core.LuaHint.GameOutcomeAPI")
 pcall(require, "EnvLua.Core.LuaHint.BattleDataAPI")
@@ -344,7 +347,25 @@ function ClassicGameState:_popupRendererForSeat(seat)
     }, C
 end
 
+-- [飘字客户端化 2026-11-29] 广播 P7_PopupFx(fromKey, seat, rows, delta, combo) 给所有客户端。
+-- 消行方自己客户端已当帧本地弹，OnPopupFx 内按 fromKey==selfKey 过滤；对方客户端按 seat 选 oppRenderer 弹。
+function ClassicGameState:BroadcastPopupFx(fromKey, seat, rows, delta, combo)
+    if type(rows) ~= "table" or #rows == 0 then return end
+    pcall(function()
+        self:CallClientFunctionMulticast("P7_PopupFx", fromKey or 0, seat, rows, delta or 0, combo or 0)
+    end)
+    print("[Popup][Server/GS] 广播 P7_PopupFx fromKey=" .. tostring(fromKey)
+        .. " seat=" .. tostring(seat) .. " rows=" .. tostring(#rows)
+        .. " delta=" .. tostring(delta) .. " combo=" .. tostring(combo))
+end
+
 function ClassicGameState:PlayScorePopupForSeat(seat, rows, delta, combo)
+    -- [2026-11-29] Client 模式：服务端不建 3D Actor，改为广播给各客户端按 seat 本地生成。
+    -- fromKey 由调用方传入（真人 key / AI=0），客户端据此过滤"自己盘已本地弹过"的重复。
+    if POPUP_SPAWN_SIDE == "Client" then
+        self:BroadcastPopupFx(self._popupFromKey or 0, seat, rows, delta, combo)
+        return
+    end
     if not TetrisScorePopup then return end
     local renderer, C = self:_popupRendererForSeat(seat)
     if not renderer or not C then return end
@@ -374,7 +395,10 @@ function ClassicGameState:P7_ScorePopup(playerKey, rows, delta, combo)
     local seat = self:_seatOfKey(key)
     print("[Popup][Server/GS] 客户端上报 key=" .. tostring(key) .. " seat=" .. tostring(seat) ..
         " rows=" .. tostring(#rows) .. " delta=" .. tostring(gain))
+    -- [Client 模式] 服务端只负责中转给对方客户端；消行方自己已本地弹（带 fromKey 过滤防双份）
+    self._popupFromKey = key
     pcall(function() self:PlayScorePopupForSeat(seat, rows, gain, combo) end)
+    self._popupFromKey = nil
 end
 
 -- [Actor版特效辅助] 米 -> 厘米 FVector（Class API K2_TeleportTo 用厘米）
@@ -818,8 +842,8 @@ function ClassicGameState:BroadcastBoardTransform()
         end
         g = { o0 = o0, r0 = r0, o1 = o1, r1 = r1 }
         self._boardGeom = g
-        -- [飘字] 几何就绪即预热消行飘字 3D Actor 池（资源未注册时静默跳过，注册后自动生效）
-        if TetrisScorePopup then
+        -- [飘字] 几何就绪即预热 3D Actor 池（仅 Server 模式；Client 模式由各客户端本地生成，服务端不预热）
+        if POPUP_SPAWN_SIDE == "Server" and TetrisScorePopup then
             pcall(function()
                 local renderer = self:_popupRendererForSeat(0)
                 if renderer then TetrisScorePopup.Prewarm(renderer) end
