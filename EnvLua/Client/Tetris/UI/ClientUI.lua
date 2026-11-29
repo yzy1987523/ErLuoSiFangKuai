@@ -1022,6 +1022,7 @@ function ClientUI:_syncReadyAndPower(state)
 end
 
 -- Combo 图：comboSeq 递增（真实消行）时按本次行数换图并显示，ComboImgDuration 秒后隐藏；连消刷新窗口。
+-- [2026-11-29 丢弃] 已改用 3D Sprite（ComboSpriteClient，盘面左侧），不再走 2D HUD ComboImg；函数保留仅为兼容。
 function ClientUI:_showComboImage(rows)
     local U = Config.UI or {}
     local id = U.ComboImg
@@ -1042,10 +1043,11 @@ function ClientUI:_showComboImage(rows)
 end
 
 function ClientUI:_syncCombo(state)
+    -- [2026-11-29 丢弃 2D ComboImg] 改由 ComboSpriteClient（3D Sprite，盘面左侧）呈现。
+    -- 仅维护 _lastComboSeq 边沿，供其它表现复用；不再显示 2D HUD 图。
     local seq = state.comboSeq or 0
     if seq > (self._lastComboSeq or 0) then
         self._lastComboSeq = seq
-        self:_showComboImage(state.clearRows or 0)
     end
 end
 

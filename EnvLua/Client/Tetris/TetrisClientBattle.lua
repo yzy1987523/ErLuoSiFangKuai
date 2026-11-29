@@ -11,6 +11,7 @@ local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local GarbageFxClient = require("EnvLua.Client.Tetris.GarbageFxClient")
 local ClearFxClient = require("EnvLua.Client.Tetris.ClearFxClient")
 local ScorePopupClient = require("EnvLua.Client.Tetris.ScorePopupClient")
+local ComboSpriteClient = require("EnvLua.Client.Tetris.ComboSpriteClient")
 
 local TetrisClientBattle = {}
 TetrisClientBattle.__index = TetrisClientBattle
@@ -189,6 +190,8 @@ function TetrisClientBattle:OnPopupFx(fromKey, seat, rows, delta, combo)
     print("[Popup][Client] P7_PopupFx from=" .. tostring(from) .. " seat=" .. tostring(fxSeat)
         .. " delta=" .. tostring(delta) .. " combo=" .. tostring(combo))
     pcall(function() ScorePopupClient.Show(self.host, rend, rows, delta, combo) end)
+    -- [ComboSprite] 同一份广播同时弹对方盘的「行数对应图片」3D Sprite（与飘字对称）
+    pcall(function() ComboSpriteClient.Show(self.host, rend, rows) end)
 end
 
 -- 一局只结算一次：上报胜负到服务端（胜数榜赢+1输不扣）。
@@ -331,6 +334,16 @@ function TetrisClientBattle:Start()
             end
             pcall(function()
                 ScorePopupClient.Show(self.host, self.localRenderer, rows, delta, combo)
+            end)
+        end,
+        -- [ComboSprite 客户端化] 我方消行当帧本地弹「行数对应图片」3D Sprite（盘面左侧，替代旧 2D ComboImg）
+        onComboSprite = function(rows)
+            if not self.localRenderer then
+                print("[ComboSprite][Client][WARN] onComboSprite 无 localRenderer，跳过")
+                return
+            end
+            pcall(function()
+                ComboSpriteClient.Show(self.host, self.localRenderer, rows)
             end)
         end,
         -- [对战] versus.Send 用冒号调用，首参是 versus 表本身；上报到服务端中转广播

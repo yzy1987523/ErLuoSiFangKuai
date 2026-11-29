@@ -354,3 +354,12 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 6. **Q弹/丝滑缩放用 easeOutBack + 递归 AddTimerOnce**：`easeOutBack` 峰值≈1.099（正好 1.1 倍超调）、起止连续，配 `SetActorScale3D` 每 0.025s 一步（≈40fps）即丝滑；不用 `AddTimer(...,0)`（实测不触发）。动画要在「文本写入成功且 Actor 显示后」才启动，否则看不到起手。
 7. **诊断日志 warn-once/diag-once 是验证引擎行为的关键手段**：本轮 `[Popup][Client][DIAG]` 逐步骤打印（wc/uw/子控件/写入），实跑一次即定位"bug 是否修复"；验证通过后保留（只打一次不刷屏），便于后续回归。
 
+## 消行数图片改 3D Sprite（2026-11-29，已 push BuildVersion 347，待实跑）
+
+用户确认：旧 2D ComboImg **丢弃**；用新资源 `AssetRef["46_ActorPreset_238138533"]`（WidgetComponent 内唯一图片子控件 `pic`），图片资源沿用 `Config.UI.ComboImgByRows`（1/2/3/4/5 行→4 张 `23_ImagePreset_*`，>5 回落 5）；"single 消行数"=按单次消除行数选图；位置盘面左侧与右侧飘字对称（`-right*(半宽+SideOffsetM)` + `forward*DistanceFrontM`，高度取消行中心行）；动效与飘字同款 easeOutBack。
+- **新模块** `EnvLua/Client/Tetris/ComboSpriteClient.lua`：照搬 ScorePopupClient 的客户端 3D 挂件链路（CreateActor 米 → GetComponentByClass("WidgetComponent") → GetUserWidgetObject() → GetWidgetFromName("pic") → `SetImageContent(AssetRef[图key])` ClientOnly）+ easeOutBack Q弹（0→1.1×→1.0×）+ 初始 scale=0.001、挂图成功后显示并启动动画、ComboImgDuration(1.7s) 后 DestroyActor。诊断日志 `[ComboSprite][Client][DIAG]`。
+- **接线**：`ClientGame` 加 `onComboSprite(rows)` 回调（与 onScorePopup 并列），消行当帧本地弹；Battle 注入指向 `ComboSpriteClient.Show(self.host, self.localRenderer, rows)`。对方盘**复用已有 `P7_PopupFx` 广播**（不新增 RPC）：`Battle:OnPopupFx` 里在飘字之后同调 `ComboSpriteClient.Show(self.host, rend, rows)`，fromKey 过滤/ seat 映射同飘字。
+- **丢弃 2D**：`ClientUI:_syncCombo` 不再调 `_showComboImage`（仅维护 `_lastComboSeq` 边沿），`_hideTransientHints` 仍含 ComboImg 开局隐藏防残留。
+- **配置**：两份 Config 的 `ScorePopup` 新增 `SpritePresetKey="46_ActorPreset_238138533"`、`SpriteChildName="pic"`、`SpriteScale=5`；位置/动效复用 `SideOffsetM/DistanceFrontM/PopAnimDuration/PopAnimInterval`。
+- **待实跑**：看日志 `[ComboSprite][Client] spawn imageKey=.. pos=..` + `[DIAG] pic图片控件拿到=true SetImageContent写入成功=true`，肉眼盘面左侧出现对应行数图片 + Q弹缩放；双人对方盘同步显示。若图片控件名不叫 `pic`，改 `SpriteChildName` 即可。
+

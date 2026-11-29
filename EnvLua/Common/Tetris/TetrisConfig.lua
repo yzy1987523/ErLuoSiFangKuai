@@ -389,6 +389,10 @@ TetrisConfig.ScorePopup = {
     -- [Q弹动效] easeOutBack：尺寸 0→峰值≈1.1×→回落到 1.0×；显示后启动，逐帧 SetActorScale3D
     PopAnimDuration = 0.45,              -- 动画总时长（秒）；0→1.1× 约在前 60%，之后回落到 1.0×
     PopAnimInterval = 0.025,             -- 每步间隔（秒）；越小越丝滑（0.025≈40fps）
+    -- [ComboSprite 2026-11-29] 消行行数对应图片 3D Sprite（盘面左侧，与飘字对称；复用上面 SideOffsetM/DistanceFrontM/PopAnim*）
+    SpritePresetKey = "46_ActorPreset_238138533",  -- 带 WidgetComponent 的 ActorPreset，子图片控件名 pic
+    SpriteChildName = "pic",             -- WidgetComponent 内图片子控件名
+    SpriteScale = 8,                  -- Sprite Actor 最终缩放（Q弹动画的终点）；2026-11-29 由 5 放大 2.5 倍
     RotationBiasByIndex = { [1] = 0, [2] = 0 },  -- 双盘朝向额外偏航（度）
     Format = "+%d",                      -- 文本格式：+XX
 

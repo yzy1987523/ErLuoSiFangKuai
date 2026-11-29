@@ -32,6 +32,8 @@ function ClientGame:new(board, deps)
     o.onClearFx = deps.onClearFx
     -- [飘字客户端化 2026-11-29] onScorePopup(rows, delta, combo)，由 Battle 注入指向 ScorePopupClient。
     o.onScorePopup = deps.onScorePopup
+    -- [ComboSprite 客户端化 2026-11-29] onComboSprite(rows)，由 Battle 注入指向 ComboSpriteClient（替代旧 2D ComboImg）。
+    o.onComboSprite = deps.onComboSprite
     o.scheduler = deps.scheduler or { After = function(delay, fn) fn() end }
     o.playerKey = deps.playerKey or 0
     o.isAI = deps.isAI == true
@@ -284,6 +286,10 @@ function ClientGame:_startClearSequence(cleared, blastRows, delta)
                 local combo = self.board.combo or 0
                 if type(self.onScorePopup) == "function" then
                     pcall(function() self.onScorePopup(rows, delta, combo) end)
+                end
+                -- [ComboSprite] 消行行数对应图片：3D 左侧 Sprite（替代旧 2D ComboImg，已丢弃）
+                if type(self.onComboSprite) == "function" then
+                    pcall(function() self.onComboSprite(rows) end)
                 end
                 -- key 若为 0（开局尚未解析），上报前现取一次本地玩家，避免双人时两人都落到 humanSeat。
                 local reportKey = self.playerKey or 0
