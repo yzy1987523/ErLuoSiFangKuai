@@ -22,12 +22,13 @@ pcall(require, "EnvLua.Core.LuaHint.CustomSaveAPI")
 local SAVE_KEY_LANG = "Tetris.Lang"        -- 语言 1=zh / 2=en / 3=ar
 local SAVE_KEY_BGM  = "Tetris.BgmVolume"   -- BGM 音量 0~1
 local SAVE_KEY_SFX  = "Tetris.SfxVolume"   -- 音效音量 0~1
--- [临时诊断 2026-11-20][验证后删除] 一次性清档开关：验证"账号坏存档是否导致进不去"。
--- 用法：保持 true → push → 真机用该账号开局，看 [DIAG清档] 日志；确认能否进入后，把本开关改回 false 并删除下方清档段。
-local DIAG_CLEAR_SAVE_ONCE = true
+-- [存档] 诊断开关已关闭（2026-11-29）：真实读写 CustomSaveAPI 生效。
+local DIAG_CLEAR_SAVE_ONCE = false
 local _diagClearedSaveKeys = {}
--- [临时诊断 2026-11-20][验证后删除] 跳过读档/写档开关：true=本版完全不读不写存档，读档回传默认值 2/0.6/0.6。
-local DIAG_SKIP_SAVE = true
+local DIAG_SKIP_SAVE = false
+-- [经济系统] 服务端权威模块（存档/签到/等级/成就/押注托管派彩）
+local okEco, EconomyServer = pcall(require, "EnvLua.Server.Economy.EconomyServer")
+if not okEco then EconomyServer = nil print("[Eco][WARN] EconomyServer 加载失败: " .. tostring(EconomyServer)) end
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
 
@@ -668,6 +669,11 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P5_VersusEvent")        -- [对战] 技能/垃圾/减益跨端事件中转
         self:RegisterServerFunction("P9_SaveSettings")       -- [P9] 保存语言/音量到存档
         self:RegisterServerFunction("P9_RequestSettings")    -- [P9] 开局读取语言/音量存档
+        self:RegisterServerFunction("P10_QueryEco")          -- [Eco] 拉取经济全量快照
+        self:RegisterServerFunction("P10_SignIn")            -- [Eco] 七日签到
+        self:RegisterServerFunction("P10_ClaimAchievement")  -- [Eco] 领取成就奖励
+        self:RegisterServerFunction("P10_ClaimLevel")        -- [Eco] 领取等级奖励
+        self:RegisterServerFunction("P5_ReportMatchStats")   -- [Eco] 最终结算上报本场统计（无技能胜/四消）
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
     end)
@@ -1304,6 +1310,23 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
     end
     if type(RankAPI) == "table" and RankAPI.RefreshRank then pcall(function() RankAPI.RefreshRank(rt) end) end
 
+    -- ===== [Eco] 有效 PVP 最终结算：仅双人（人机不算），整场 BO3 记 1 次经验/统计/成就 =====
+    if EconomyServer and playerCount >= 2 then
+        local econPs = findPlayerStateByKey(playerKey)
+        if econPs then
+            -- noSkillWin / bestQuad 由客户端上报（P5_ReportResult 扩展参数，缺省 false/0）
+            pcall(EconomyServer.OnValidPVPSettle, self, econPs, playerKey, {
+                win = finalWin,
+                noSkillWin = (self._noSkillWinByKey and self._noSkillWinByKey[playerKey] == true),
+                bestQuad = (self._bestQuadByKey and self._bestQuadByKey[playerKey]) or 0,
+            })
+        else
+            print("[Eco][WARN] 有效PVP结算找不到玩家 key=" .. tostring(playerKey))
+        end
+    elseif playerCount < 2 then
+        print("[Eco] 人机对战：不计经验/统计/豆")
+    end
+
     -- ===== 引擎胜负/积分上报（ServerOnly，仅服务端）=====
     local settle = Config.Settle or {}
     if settle.ReportOutcome == false then return end
@@ -1425,6 +1448,46 @@ function ClassicGameState:P9_RequestSettings(key)
     pcall(function() self:CallClientFunctionMulticast("P9_SettingsData", key, lang, bgm, sfx, hasSave) end)
     print("[P9][Server/GS] 存档已读并回传 key=" .. tostring(key) .. " lang=" .. tostring(lang) ..
         " bgm=" .. tostring(bgm) .. " sfx=" .. tostring(sfx) .. " hasSave=" .. tostring(hasSave))
+end
+
+-- [Eco] 客户端最终结算上报本场统计（无技能释放、单场四消次数），按 playerKey 存供 OnValidPVPSettle 消费
+function ClassicGameState:P5_ReportMatchStats(key, noSkillWin, bestQuad)
+    self._noSkillWinByKey = self._noSkillWinByKey or {}
+    self._bestQuadByKey = self._bestQuadByKey or {}
+    local k = tonumber(key) or 0
+    self._noSkillWinByKey[k] = (noSkillWin == true or noSkillWin == 1)
+    self._bestQuadByKey[k] = math.max(0, tonumber(bestQuad) or 0)
+    print("[Eco][Stats] 上报 key=" .. tostring(k) .. " noSkillWin=" .. tostring(self._noSkillWinByKey[k]) ..
+          " bestQuad=" .. tostring(self._bestQuadByKey[k]))
+end
+
+-- ===== P10：经济系统 RPC（存档/签到；服务端权威）=====
+function ClassicGameState:P10_QueryEco(key)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then print("[Eco][WARN] QueryEco 找不到玩家 key=" .. tostring(key)); return end
+    pcall(EconomyServer.QueryEco, self, ps, key)
+end
+
+function ClassicGameState:P10_SignIn(key, day)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then return end
+    pcall(EconomyServer.SignIn, self, ps, key, day)
+end
+
+function ClassicGameState:P10_ClaimAchievement(key, id)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then return end
+    pcall(EconomyServer.ClaimAchievement, self, ps, key, id)
+end
+
+function ClassicGameState:P10_ClaimLevel(key, lv)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then return end
+    pcall(EconomyServer.ClaimLevel, self, ps, key, lv)
 end
 
 -- ===== P5：排行榜读取（GetTopN → S2C 回传）=====
@@ -1682,6 +1745,12 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
     if ok then
         self._betGen = sendGen + 1
         self._lastBetAmount = finalBet
+        -- [Eco] 只记录押注额（不托管/不扣豆）；最终结算时双方一方 +stake 一方 -stake
+        if EconomyServer then
+            for betKey in pairs(self._betKeys) do
+                pcall(EconomyServer.RecordBet, betKey, finalBet)
+            end
+        end
         self._betKeys = {}
     end
 end

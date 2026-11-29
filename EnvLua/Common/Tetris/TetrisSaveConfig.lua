@@ -1,42 +1,92 @@
 -- TetrisSaveConfig：玩家存档配置表（双端共享）
--- 声明存档字段 key 与默认值；真实读写走服务端 CustomSaveAPI（ServerOnly，见 Core/LuaHint/CustomSaveAPI.lua），
--- 接入 RPC 前由本模块维护客户端运行时余额镜像，供装扮/确认/开始界面共用。
+-- 声明存档字段 key 与默认值；真实读写走服务端 EconomyServer（CustomSaveAPI，ServerOnly）。
+-- 客户端持运行时镜像：初始为默认值，服务端 P10_EcoUpdate 回传后 ApplySnapshot 覆盖。
 -- SaveDataKey 支持点号分层；新增存档字段时，在 Keys 与 Defaults 中各加一项即可。
 local TetrisSaveConfig = {
-    -- 存档字段 → SaveDataKey
+    -- 存档字段 → SaveDataKey（全部标量；列表为逗号分隔字符串）
     Keys = {
-        Beans = "Tetris.Beans",   -- 豆数
+        Beans           = "Tetris.Eco.Beans",
+        InitGranted     = "Tetris.Eco.InitGranted",
+        SignDay         = "Tetris.Eco.SignDay",       -- 累计登录天数（可领取上限，按日期自动+1，封顶7）
+        SignClaimed     = "Tetris.Eco.SignClaimed",   -- 已领取天数位掩码（bit0..6 对应第1..7天）
+        LoginDayStamp   = "Tetris.Eco.LoginDayStamp", -- 上次登录日期（服务器天数，防同日重复累计）
+        SignDayStamp    = "Tetris.Eco.SignDayStamp",  -- 上次领取日期（仅记录，不拦截补领）
+        Exp             = "Tetris.Eco.Exp",
+        Level           = "Tetris.Eco.Level",
+        Achievements    = "Tetris.Eco.Achievements",
+        AchClaimed      = "Tetris.Eco.AchClaimed",   -- 已领取成就 ID 串（达成后点击领取）
+        OwnedItems      = "Tetris.Eco.OwnedItems",
+        LevClaimed      = "Tetris.Eco.LevClaimed",   -- 已领取等级串（Lv1 免领，直接已解锁）
+        PvPTotal        = "Tetris.Eco.PvPTotal",
+        PvPWin          = "Tetris.Eco.PvPWin",
+        WinStreak       = "Tetris.Eco.WinStreak",
+        MaxWinStreak    = "Tetris.Eco.MaxWinStreak",
+        WonBeans        = "Tetris.Eco.WonBeans",
+        NoSkillWin      = "Tetris.Eco.NoSkillWin",
+        BestQuadInMatch = "Tetris.Eco.BestQuadInMatch",
     },
 
     -- 存档缺失 / 首次玩时的默认值
+    -- [临时测试值 2026-11-29] Exp=30 / PvPTotal=25 / SignDay=7；测完还原为 0/0/0
     Defaults = {
-        Beans = 1000,
+        Beans = 1000, InitGranted = 0,
+        SignDay = 7, SignClaimed = 0, LoginDayStamp = 0, SignDayStamp = 0,
+        Exp = 30, Level = 1,
+        Achievements = "", AchClaimed = "", OwnedItems = "", LevClaimed = "",
+        PvPTotal = 25, PvPWin = 0, WinStreak = 0, MaxWinStreak = 0,
+        WonBeans = 0, NoSkillWin = 0, BestQuadInMatch = 0,
     },
 }
 
-local runtimeBeans = nil
+-- 客户端运行时镜像（服务端回传后覆盖）
+local runtime = {}
 
--- 当前余额（首次读取取默认值）
-function TetrisSaveConfig.GetBeans()
-    if runtimeBeans == nil then
-        runtimeBeans = tonumber(TetrisSaveConfig.Defaults.Beans) or 0
+local function num(v) return tonumber(v) or 0 end
+
+function TetrisSaveConfig.Get(field)
+    if runtime[field] == nil then
+        runtime[field] = TetrisSaveConfig.Defaults[field]
     end
-    return runtimeBeans
+    return runtime[field]
 end
+
+-- 服务端全量回传后应用（P10_EcoUpdate）。只接受已知字段，避免脏数据注入。
+function TetrisSaveConfig.ApplySnapshot(s)
+    if type(s) ~= "table" then return end
+    for field in pairs(TetrisSaveConfig.Defaults) do
+        if s[field] ~= nil then runtime[field] = s[field] end
+    end
+    print("[SaveConfig] 应用经济快照 beans=" .. tostring(runtime.Beans) ..
+          " exp=" .. tostring(runtime.Exp) .. " lv=" .. tostring(runtime.Level) ..
+          " signDay=" .. tostring(runtime.SignDay) .. " owned=" .. tostring(runtime.OwnedItems))
+end
+
+function TetrisSaveConfig.GetBeans() return num(TetrisSaveConfig.Get("Beans")) end
 
 function TetrisSaveConfig.SetBeans(v)
-    runtimeBeans = math.max(0, tonumber(v) or 0)
-    return runtimeBeans
+    runtime.Beans = math.max(0, num(v))
+    return runtime.Beans
 end
 
--- 扣豆；余额不足返回 false 且不扣
+-- 扣豆；余额不足返回 false 且不扣（仅客户端镜像用；权威扣豆在服务端）
 function TetrisSaveConfig.SpendBeans(n)
-    n = tonumber(n) or 0
+    n = num(n)
     if n <= 0 then return true end
     local cur = TetrisSaveConfig.GetBeans()
     if cur < n then return false end
-    runtimeBeans = cur - n
+    runtime.Beans = cur - n
     return true
+end
+
+-- 逗号分隔串 → 数字 ID 集合（OwnedItems / Achievements 用）
+function TetrisSaveConfig.ParseIds(str)
+    local set = {}
+    if type(str) ~= "string" then return set end
+    for seg in str:gmatch("[^,]+") do
+        local v = tonumber(seg)
+        if v then set[v] = true end
+    end
+    return set
 end
 
 return TetrisSaveConfig

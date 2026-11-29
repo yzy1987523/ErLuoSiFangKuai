@@ -1,5 +1,8 @@
 -- StartPanelClient：客户端动态开始界面（资源 UMG 方式），参考 SoundPanelClient 实现。
--- 关闭 HelpUI 准备界面 / 结算退出后由客户端本地加载 start CanvasPreset，
+-- 2026-11-29 换资源：Config.StartScreen.PanelClientKey = 51_UMGPreset_CustomAsset（资源中心 UMG，
+-- 首次使用会下载），与其它新面板（押注/签到/结算/成长）同走 PanelClientKey + ClientLoadUMGResAsync
+-- 加载路径，不再用 52_UMGCanvasPreset 的旧路径。
+-- 关闭 HelpUI 准备界面 / 结算退出后由客户端本地加载 start UMG，
 -- 绑定 8 个入口按钮；点「开始游戏」时隐藏，回开始界面时重新显示。
 -- 资源层级（控件名来自结构图）：
 --   start > Background / 图层1 / startpanel_title
@@ -41,9 +44,18 @@ local BTNS = {
     { name = "startbtn_cj", key = "onAchieve" },
 }
 
+-- 资源 key：新路径读 PanelClientKey（51_UMGPreset_CustomAsset），
+-- 兼容旧配置 ClientPanelKey（52_UMGCanvasPreset），避免同步不及时导致 nil。
+local function panelKey()
+    local cfg = Config.StartScreen or {}
+    local key = cfg.PanelClientKey
+    if type(key) ~= "string" or key == "" then key = cfg.ClientPanelKey end
+    return key
+end
+
 -- 动态面板是否可用：配置 key 存在且 AssetRef 已注册（未注册时上层走旧预置面板）
 function StartPanelClient:HasDynamicPanel()
-    local key = (Config.StartScreen or {}).ClientPanelKey
+    local key = panelKey()
     return type(key) == "string" and key ~= ""
         and type(AssetRef) == "table" and AssetRef[key] ~= nil
 end
@@ -193,6 +205,7 @@ function StartPanelClient:_build()
 end
 
 -- 显示开始界面：懒加载 canvas（首次）→ 显示 → 绑定；资源未注册时回退旧预置面板
+-- 加载路径与其它新面板一致：PanelClientKey → AssetRef 句柄 → WoWUIMgr:ClientLoadUMGResAsync。
 function StartPanelClient:Show()
     self.visible = true
     if self.canvas then
@@ -200,15 +213,22 @@ function StartPanelClient:Show()
         return
     end
     if self.loading then return end
-    local key = (Config.StartScreen or {}).ClientPanelKey
+    local key = panelKey()
     local ref = nil
     if type(key) == "string" and key ~= "" and type(AssetRef) == "table" then ref = AssetRef[key] end
-    if not ref then return end
+    if not ref then
+        print("[StartPanel] 资源未注册 key=" .. tostring(key))
+        return
+    end
     self.loading = true
-    local ok = pcall(function()
+    local ok, reqId = pcall(function()
         return WoWUIMgr:ClientLoadUMGResAsync(ref, function(canvas)
             self.loading = false
-            if not canvas then return end
+            print("[StartPanel][DIAG] 加载回调 canvas=" .. tostring(canvas) .. " visible=" .. tostring(self.visible))
+            if not canvas then
+                print("[StartPanel] 动态加载返回 nil")
+                return
+            end
             -- 异步加载期间可能已点开始进入后续界面 → 不再弹出开始界面
             if not self.visible then
                 pcall(function() WoWUIMgr:RemoveUMGRes(canvas) end)
@@ -224,6 +244,8 @@ function StartPanelClient:Show()
             end)
         end)
     end)
+    print("[StartPanel][DIAG] Show 发起加载 key=" .. tostring(key) .. " ref=" .. tostring(ref) ..
+        " ok=" .. tostring(ok) .. " reqId=" .. tostring(reqId))
     if not ok then self.loading = false end
 end
 

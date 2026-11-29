@@ -17,7 +17,6 @@
 --   Core/Define/RcEventIdDefine.lua     CustomUIClicked=120000 @listen InstanceID number
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local SignIn = require("EnvLua.Common.Tetris.TetrisSignInConfig")
-local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 
 local QiandaoPanelClient = {}
@@ -103,15 +102,28 @@ function QiandaoPanelClient:new(host, deps)
     o.widgets = {}
     o._bound = {}
     o._handlers = {}
-    -- 本期状态：第1天可领取，其余未解锁；领取后该天变已领取
-    o.claimed = {}
+    -- [Eco] 服务端权威签到：signDay=已登录天数(可领上限)，signClaimed=已领天数位掩码 bit0..6
+    o.signDay = 0
+    o.signClaimed = 0
+    o.pendingDay = nil
     return o
+end
+
+-- [Eco] 服务端快照回传后更新进度并刷新界面
+function QiandaoPanelClient:SetProgress(signDay, signClaimed)
+    self.signDay = math.max(0, math.min(7, tonumber(signDay) or 0))
+    self.signClaimed = math.max(0, math.floor(tonumber(signClaimed) or 0))
+    self.pendingDay = nil
+    if self.canvas then self:RefreshContent() end
+    print("[Qiandao] 进度更新 login=" .. tostring(self.signDay) .. " mask=" .. tostring(self.signClaimed))
 end
 
 -- 按钮状态：1=已领取 2=领取(可点) 3=未解锁
 function QiandaoPanelClient:_buttonState(day)
-    if self.claimed[day] then return 1 end
-    if day == 1 then return 2 end
+    if self.pendingDay == day then return 1 end              -- 已点领取等待回传，乐观置已领取
+    local bit = 2 ^ (day - 1)
+    if math.floor(self.signClaimed / bit) % 2 >= 1 then return 1 end  -- 位掩码：该天已领取
+    if day <= self.signDay then return 2 end                 -- 已登录、可领取（含补领）
     return 3
 end
 
@@ -185,24 +197,14 @@ function QiandaoPanelClient:RefreshContent()
     end
 end
 
--- 领取：有豆奖励则加豆；外观奖励暂不解锁。领取后该天按钮变「已领取」。
+-- 领取：[Eco] 只发服务端 RPC，不本地加豆；服务端回传 P10_EcoUpdate 更新进度。
 function QiandaoPanelClient:Claim(day)
     local item = (SignIn.Days or {})[day]
-    if not item or self.claimed[day] then return end
-    local beans = tonumber(item.beans) or 0
-    local kind = item.kind or "none"
-    if beans > 0 then
-        local cur = SaveConfig.GetBeans()
-        SaveConfig.SetBeans(cur + beans)
-        print("[Qiandao] 领取第" .. tostring(day) .. "天 +" .. tostring(beans) ..
-              " 豆，余额 " .. tostring(cur) .. " → " .. tostring(SaveConfig.GetBeans()))
-    else
-        print("[Qiandao] 领取第" .. tostring(day) .. "天 外观奖励（暂不解锁）：" ..
-              tostring(SignIn.Text(item.reward, 2)))
-    end
-    self.claimed[day] = true
+    if not item or self:_buttonState(day) ~= 2 then return end
+    self.pendingDay = day
     self:RefreshContent()
-    if self.deps.onClaim then self.deps.onClaim(day, beans, kind) end
+    print("[Qiandao] 请求领取第" .. tostring(day) .. "天（服务端权威）")
+    if self.deps.onClaim then self.deps.onClaim(day) end
 end
 
 function QiandaoPanelClient:RefreshLang()

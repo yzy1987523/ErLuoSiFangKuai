@@ -363,3 +363,14 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **配置**：两份 Config 的 `ScorePopup` 新增 `SpritePresetKey="46_ActorPreset_238138533"`、`SpriteChildName="pic"`、`SpriteScale=5`；位置/动效复用 `SideOffsetM/DistanceFrontM/PopAnimDuration/PopAnimInterval`。
 - **待实跑**：看日志 `[ComboSprite][Client] spawn imageKey=.. pos=..` + `[DIAG] pic图片控件拿到=true SetImageContent写入成功=true`，肉眼盘面左侧出现对应行数图片 + Q弹缩放；双人对方盘同步显示。若图片控件名不叫 `pic`，改 `SpriteChildName` 即可。
 
+## 经济系统（服务端权威）2026-11-29，已 push BuildVersion 365，待实跑
+
+用户确认口径：做「成长+签到+皮肤+存档链路」，押注服务端化（A）；初始豆 1000；签到 7 天封顶；有效对局=PVP 进入最终结算整场记 1 次；人机不加经验不发豆；皮肤只记数据不生效。
+- **关 DIAG 开关**：`ClassicGameState.lua` 的 `DIAG_CLEAR_SAVE_ONCE/DIAG_SKIP_SAVE` 均改 false（此前 2026-11-20 临时诊断开关让真实存档全短路，务必保持 false）。
+- **新模块**：`Common/Tetris/EconomyConfig.lua`（押注档位/经验 50+5/成就阈值 11 项，key 复用 SaveConfig）；`Server/Economy/EconomyServer.lua`（CustomSaveAPI 读写封装、初始发放、签到、经验等级、成就、皮肤 OwnedItems、押注托管/派彩/退还）。存档 15 字段在 `TetrisSaveConfig.Keys/Defaults`（Tetris.Eco.*）；皮肤 ID 映射走 `SkinConfig.Items` 的 source/day/level/achievement 字段。
+- **RPC**：C→S `P10_QueryEco/P10_SignIn/P5_ReportMatchStats`；S→C `P10_EcoUpdate(snap)`（扁平 table，参照 P7_PlayerInfo）/ `P10_SignInResult/P10_LevelUp/P10_AchievementUnlocked`。客户端 `Client/Actor/ClassicGameState.lua` 按 playerKey 过滤转发到 TetrisClient。
+- **请求时机**：P9 设置读档回传（`OnSettingsLoaded`）里调 `_requestEco(6)` 拉全量快照；客户端 `TetrisSaveConfig.ApplySnapshot` 覆盖镜像，再刷签到/成长面板。
+- **押注**：`P7_ReportBet` 双方齐广播 BetDone 后，服务端 `EscrowBet` 各扣 stake 写档；`P5_ReportResult` final 分支里 `OnValidPVPSettle` 按 stake 派彩（胜 +2×stake 净赢 stake，负不扣）、`WonBeans+=stake`，客户端不再本地改豆。异常退还 `RefundEscrow` 已实现（待接异常触发点）。
+- **成就统计**：Battle 在 `ApplyAction` 包装里数技能释放（`_skillUsedCount`），`onClearFx` 里数四消（`_quadCount`），`_settle` 经 onSettle 第4参 stats 传 TetrisClient，final 时 `P5_ReportMatchStats` 上报服务端。
+- **待实跑**：初始发放只发一次、签到防同日重复/7天封顶、有效PVP经验与统计、升级/成就发 OwnedItems、押注扣豆托管与派彩、皮肤只记数据不生效。重点看日志 `[Eco]` 前缀；**若 CustomSaveAPI 真机返回 false 或快照回传失败，优先查 RPC 白名单与 table 跨端参数**。
+

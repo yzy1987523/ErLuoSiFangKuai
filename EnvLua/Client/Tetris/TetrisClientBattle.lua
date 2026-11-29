@@ -203,11 +203,13 @@ function TetrisClientBattle:_settle(win, reason)
     self.input:Disable()
     print("[P5] 结算: win=" .. tostring(win) .. " reason=" .. tostring(reason) .. " selfKey=" .. tostring(self.selfKey))
 
-    -- 回调 TetrisClient 显示结算面板（带双方分数）+ 决定是否上报排行榜
+    -- 回调 TetrisClient 显示结算面板（带双方分数）+ 上报经济统计
     if self.onSettle then
         local myScore = (self.localGame and self.localGame.board.score) or 0
         local oppScore = self._lastOppScore or 0
-        pcall(self.onSettle, win, myScore, oppScore)
+        -- [Eco] 本场统计（供成就：徒手高手 / 四消达人）
+        local stats = { noSkillWin = ((self._skillUsedCount or 0) == 0), bestQuad = self._quadCount or 0 }
+        pcall(self.onSettle, win, myScore, oppScore, stats)
     end
 end
 
@@ -299,7 +301,10 @@ function TetrisClientBattle:Start()
         renderer = self.localRenderer,
         -- [特效客户端化] 真人盘消行当帧本地播（方块消失瞬间=特效起播），绕开服务端 RPC 往返延迟。
         onClearFx = function(rows, blastRows, blastFx)
-            print("[ClearFxClient] onClearFx 触发 rows=" .. tostring(rows and #rows or 0)
+            -- [Eco] 成就统计：本场四行消除次数（"四消达人"要求单场≥3次）
+            local rowCount = rows and #rows or 0
+            if rowCount >= 4 then self._quadCount = (self._quadCount or 0) + 1 end
+            print("[ClearFxClient] onClearFx 触发 rows=" .. tostring(rowCount)
                 .. " blastRows=" .. tostring(blastRows and #blastRows or 0)
                 .. " blastFx=" .. tostring(blastFx and #blastFx or 0))
             if not self.localRenderer then
@@ -379,6 +384,10 @@ function TetrisClientBattle:Start()
                     if k == "ApplyAction" then
                         selfRef._inputCount = (selfRef._inputCount or 0) + 1
                         local act = ...
+                        -- [Eco] 成就统计：本场技能释放次数（"徒手高手"要求=0）
+                        if type(act) == "table" and (act.type == "skill" or act.action == "skill") then
+                            selfRef._skillUsedCount = (selfRef._skillUsedCount or 0) + 1
+                        end
                         if selfRef._inputCount % 5 == 0 then
                             print("[P4] 输入累计=" .. tostring(selfRef._inputCount) ..
                                 " 最近动作=" .. tostring(type(act) == "table" and act.type or "?"))

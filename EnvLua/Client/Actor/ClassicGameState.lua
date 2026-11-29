@@ -16,6 +16,35 @@ function ClassicGameState:P9_SettingsData(key, lang, bgm, sfx, hasSave)
     pcall(Client.Current.OnSettingsLoaded, Client.Current, lang, bgm, sfx, hasSave)
 end
 
+-- ===== [Eco] 服务端权威经济回传（全量快照 / 签到 / 升级 / 成就）=====
+function ClassicGameState:P10_EcoUpdate(snap)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or not Client.Current or not Client.Current.OnEcoUpdate then return end
+    if type(snap) == "table" and snap.key ~= nil and Client.Current.selfKey ~= nil and snap.key ~= Client.Current.selfKey then return end
+    pcall(Client.Current.OnEcoUpdate, Client.Current, snap)
+end
+
+function ClassicGameState:P10_SignInResult(key, day, beans, itemId)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or not Client.Current or not Client.Current.OnSignInResult then return end
+    if key ~= nil and Client.Current.selfKey ~= nil and key ~= Client.Current.selfKey then return end
+    pcall(Client.Current.OnSignInResult, Client.Current, day, beans, itemId)
+end
+
+function ClassicGameState:P10_LevelUp(key, level, itemId)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or not Client.Current or not Client.Current.OnLevelUp then return end
+    if key ~= nil and Client.Current.selfKey ~= nil and key ~= Client.Current.selfKey then return end
+    pcall(Client.Current.OnLevelUp, Client.Current, level, itemId)
+end
+
+function ClassicGameState:P10_AchievementUnlocked(key, id, itemId)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or not Client.Current or not Client.Current.OnAchievementUnlocked then return end
+    if key ~= nil and Client.Current.selfKey ~= nil and key ~= Client.Current.selfKey then return end
+    pcall(Client.Current.OnAchievementUnlocked, Client.Current, id, itemId)
+end
+
 -- ===== P5-5b：双人对手快照（服务端中转广播；过滤自己）=====
 function ClassicGameState:P5_OpponentSnapshot(snap)
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")

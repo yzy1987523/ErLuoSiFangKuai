@@ -22,8 +22,9 @@ local ChengzhangPanelClient = require("EnvLua.Client.Tetris.UI.ChengzhangPanelCl
 local QiandaoPanelClient = require("EnvLua.Client.Tetris.UI.QiandaoPanelClient")
 local JiesuanPanelClient = require("EnvLua.Client.Tetris.UI.JiesuanPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
+local EconomyConfig = require("EnvLua.Common.Tetris.EconomyConfig")
 
-print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
+print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
@@ -256,6 +257,75 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
     if self.ui and self.ui.RefreshSoundText then self.ui:RefreshSoundText() end
     -- [P9] 存档已应用。关闭键显示统一由 OnRoundStart + 1s 定时触发，不在此处提前显示。
     self._settingsLoaded = true
+    -- [Eco] P9 通道已验证可用，借此拉取经济全量快照（豆/经验/等级/签到/成就）
+    self:_requestEco(6)
+end
+
+-- ===== [Eco] 经济系统：C→S 请求 + S→C 回传应用 =====
+function TetrisClient:_requestEco(tries)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then
+        if tries > 0 then self.host:AddTimerOnce(0.4, function() self:_requestEco(tries - 1) end) end
+        return
+    end
+    local ok = pcall(function() gs:CallServerFunction("P10_QueryEco", self.selfKey) end)
+    if not ok and tries > 0 then
+        self.host:AddTimerOnce(0.4, function() self:_requestEco(tries - 1) end)
+    else
+        print("[Eco][Client] 经济快照请求已发 key=" .. tostring(self.selfKey))
+    end
+end
+
+-- 服务端全量快照回传：写入客户端存档镜像 + 刷新签到/成长面板
+function TetrisClient:OnEcoUpdate(snap)
+    SaveConfig.ApplySnapshot(snap)
+    self._ecoLoaded = true
+    if self.qiandaoPanel and self.qiandaoPanel.SetProgress then
+        self.qiandaoPanel:SetProgress(SaveConfig.Get("SignDay"), SaveConfig.Get("SignClaimed"))
+    end
+    if self.chengzhangPanel and self.chengzhangPanel.SetProgress then
+        self.chengzhangPanel:SetProgress(
+            SaveConfig.Get("Exp"), SaveConfig.Get("Level"), SaveConfig.Get("Achievements"),
+            SaveConfig.Get("AchClaimed"), SaveConfig.Get("LevClaimed"))
+    end
+    if self.ui and self.ui.RefreshBeans then self.ui:RefreshBeans() end
+end
+
+function TetrisClient:OnSignInResult(day, beans, itemId)
+    print("[Eco][Client] 签到结果 day=" .. tostring(day) .. " beans=" .. tostring(beans) .. " item=" .. tostring(itemId))
+end
+
+function TetrisClient:OnLevelUp(level, itemId)
+    print("[Eco][Client] 升级 Lv" .. tostring(level) .. " 解锁 item=" .. tostring(itemId))
+    if self.chengzhangPanel and self.chengzhangPanel.RefreshLang then self.chengzhangPanel:RefreshLang() end
+end
+
+function TetrisClient:OnAchievementUnlocked(id, itemId)
+    print("[Eco][Client] 成就 #" .. tostring(id) .. " 解锁 item=" .. tostring(itemId))
+    if self.chengzhangPanel and self.chengzhangPanel.RefreshLang then self.chengzhangPanel:RefreshLang() end
+end
+
+-- [Eco] 签到入口：服务端权威 RPC（客户端不再本地加豆），按天领取
+function TetrisClient:_requestSignIn(day)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then return end
+    pcall(function() gs:CallServerFunction("P10_SignIn", self.selfKey, day) end)
+    print("[Eco][Client] 签到请求已发 key=" .. tostring(self.selfKey) .. " day=" .. tostring(day))
+end
+
+-- [Eco] 领取成就/等级奖励：服务端权威 RPC
+function TetrisClient:_requestClaimAchievement(id)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then return end
+    pcall(function() gs:CallServerFunction("P10_ClaimAchievement", self.selfKey, id) end)
+    print("[Eco][Client] 领取成就请求已发 key=" .. tostring(self.selfKey) .. " id=" .. tostring(id))
+end
+
+function TetrisClient:_requestClaimLevel(lv)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then return end
+    pcall(function() gs:CallServerFunction("P10_ClaimLevel", self.selfKey, lv) end)
+    print("[Eco][Client] 领取等级请求已发 key=" .. tostring(self.selfKey) .. " lv=" .. tostring(lv))
 end
 
 -- ===== 初始化（OnStart） =====
@@ -476,12 +546,15 @@ function TetrisClient:Init()
     self.qiandaoPanel = QiandaoPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onClose = function() end,
+        onClaim = function(day) selfRef:_requestSignIn(day) end,   -- [Eco] 服务端权威签到（按天）
     })
 
     -- [ChengzhangPanel] 客户端成长界面：动态 UMG 负责成就/等级两页翻页（本期只展示）
     self.chengzhangPanel = ChengzhangPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onClose = function() end,
+        onClaimAchievement = function(id) selfRef:_requestClaimAchievement(id) end,
+        onClaimLevel = function(lv) selfRef:_requestClaimLevel(lv) end,
     })
 
     -- [JiesuanPanel] 客户端结算界面：BO3 回合/最终结算 + 下一局/返回按钮
@@ -1053,7 +1126,7 @@ end
 
 -- [BO3] 一局结束：累计胜局 → 判定回合/最终 → 显示新结算界面。
 -- 回合结算不上传排行榜；最终结算才让服务端 SubmitScore/RefreshRank + 引擎上报。
-function TetrisClient:_endBattle(win, score, opponentScore)
+function TetrisClient:_endBattle(win, score, opponentScore, stats)
     self.phase = "settle"
     if self.audio then
         if win then self.audio:PlayWin() else self.audio:PlayLose() end
@@ -1071,27 +1144,25 @@ function TetrisClient:_endBattle(win, score, opponentScore)
           " opp=" .. tostring(self.oppWins) .. " final=" .. tostring(final) ..
           " winnerIsMe=" .. tostring(winnerIsMe) .. " bet=" .. tostring(self.betAmount or 0))
 
-    -- 上报胜负：回合 final=false（服务端只停AI不上传）；最终 final=true（上传排行榜+引擎）
     local selfRef = self
+    -- [Eco] 最终结算先上报本场统计（无技能胜/四消），供服务端成就判定
+    if final then
+        pcall(function()
+            local gs = Game:GetGameState()
+            if gs then
+                gs:CallServerFunction("P5_ReportMatchStats", selfRef.selfKey or 0,
+                    (stats and stats.noSkillWin) and 1 or 0, (stats and stats.bestQuad) or 0)
+            end
+        end)
+    end
+    -- 上报胜负：回合 final=false（服务端只停AI不上传）；最终 final=true（排行榜+引擎+经济结算/派彩）
     local ok, err = pcall(function()
         local gs = Game:GetGameState()
         if gs then gs:CallServerFunction("P5_ReportResult", win and true or false, selfRef.selfKey or 0, final) end
     end)
     if not ok then print("[BO3] 结算上报失败: " .. tostring(err)) end
+    -- [Eco] 豆子增减已由服务端权威派彩（P5_ReportResult → EconomyServer），客户端不再本地改豆
     if final then
-        -- 最终结算按押注额增减豆子（客户端存档镜像；真人对战取小后的押注额，单人=0）
-        local bet = tonumber(self.betAmount) or 0
-        if bet > 0 then
-            local before = SaveConfig.GetBeans()
-            if winnerIsMe then
-                SaveConfig.SetBeans(before + bet)
-            else
-                SaveConfig.SpendBeans(bet)   -- 余额不足则不扣
-            end
-            print("[BO3] 押注结算 bet=" .. tostring(bet) .. " winnerIsMe=" .. tostring(winnerIsMe) ..
-                  " 豆 " .. tostring(before) .. " → " .. tostring(SaveConfig.GetBeans()) ..
-                  " 面板 text=" .. (winnerIsMe and ("+" .. bet) or ("-" .. bet)))
-        end
         self.host:AddTimerOnce(0.8, function()
             pcall(function()
                 local gs = Game:GetGameState()
