@@ -61,6 +61,34 @@ local function scaleForScore(score)
     return smin + (s - lo) / (hi - lo) * (smax - smin)
 end
 
+-- [Q弹动效] easeOutBack：t∈[0,1] 从 0 单调递增到峰值≈1.099（≈1.1 倍超调）再回落到 1.0。
+-- 标准公式 f(t)=1+c3*(t-1)^3+c1*(t-1)^2，c1=1.70158、c3=c1+1；峰值发生在 t≈0.6。
+-- 曲线起止连续平滑（丝滑），中段过冲再回落（Q弹），恰好满足 0→1.1×→1.0×。
+local function easeOutBack(t)
+    if t <= 0 then return 0 end
+    if t >= 1 then return 1 end
+    local c1 = 1.70158
+    local c3 = c1 + 1
+    local u = t - 1
+    return 1 + c3 * u * u * u + c1 * u * u
+end
+
+-- 用 easeOutBack 曲线逐帧缩放 Actor；duration 秒走完，interval 秒一步（递归 AddTimerOnce，实测可靠）。
+local function playPopAnim(host, actor, finalScale, duration, interval)
+    local elapsed = 0
+    local function tick()
+        local t = math.min(1, elapsed / math.max(duration or 0.45, 0.05))
+        local s = finalScale * easeOutBack(t)
+        pcall(function()
+            actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({ X = s, Y = s, Z = s }))
+        end)
+        if t >= 1 then return end
+        elapsed = elapsed + (interval or 0.025)
+        host:AddTimerOnce(interval or 0.025, tick)
+    end
+    tick()
+end
+
 -- 位置：与服务端 popupLoc 同一算法（盘心 + right*(半宽+SideOffset) + forward*DistanceFront，
 -- 竖直取被消行区域中心行）。renderer 为 ClientRenderer（originM/rightM）。
 local function popupLoc(renderer, rows)
@@ -216,11 +244,12 @@ local function spawnOne(host, loc, rot, text, color, scale, dur, tag)
     -- CreateActor 直传 transform 项目实测可能不生效，显式补设（厘米）
     pcall(function() actor:K2_SetActorLocation(cmVec(loc), false, nil, true) end)
     if rot then pcall(function() actor:K2_SetActorRotation(rot, false) end) end
-    pcall(function() actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({ X = scale, Y = scale, Z = scale })) end)
+    -- [Q弹动效] 初始尺寸设为极小（≈0），显示时由 easeOutBack 曲线放大到 1.1× 再回落到 1.0×
+    pcall(function() actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({ X = 0.001, Y = 0.001, Z = 0.001 })) end)
     local hiddenOk = false
     pcall(function() actor:SetActorHiddenInGame(true); hiddenOk = true end)
 
-    local e = { actor = actor, text = text, color = color, tries = 0, shown = not hiddenOk, dead = false }
+    local e = { actor = actor, text = text, color = color, tries = 0, shown = not hiddenOk, dead = false, animStarted = false }
     print("[Popup][Client] spawn " .. tostring(tag) .. " text=" .. tostring(text)
         .. " pos=(" .. string.format("%.1f,%.1f,%.1f", loc.X or 0, loc.Y or 0, loc.Z or 0) .. ")")
     local function writeTick()
@@ -229,6 +258,13 @@ local function spawnOne(host, loc, rot, text, color, scale, dur, tag)
             if not e.shown then
                 pcall(function() actor:SetActorHiddenInGame(false) end)
                 e.shown = true
+            end
+            -- [Q弹动效] 文本就绪且显示后才启动缩放动画（0→≈1.1×→1.0×）
+            if not e.animStarted then
+                e.animStarted = true
+                playPopAnim(host, actor, scale,
+                    type(c.PopAnimDuration) == "number" and c.PopAnimDuration or 0.45,
+                    type(c.PopAnimInterval) == "number" and c.PopAnimInterval or 0.025)
             end
             return
         end

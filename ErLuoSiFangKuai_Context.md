@@ -333,7 +333,7 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 3. **Client/Tetris/TetrisClient.lua**：模块级 `PendingModeInfo` + 实例 `_modeInfo`；新增 `_takePendingModeInfo`/`_requestModeInfo`/`OnModeInfo`/`IsVersusMode`；Init、OnRoundStart、点开始时请求/取缓存。`_onStartGame` 改为 `(not IsVersusMode()) and Config.AI.Enabled` 才显示 AI 面板，双人直接 `ShowSkillSelect()`。`IsVersusMode` 取「本地人数≥2 或 服务端权威 true」，覆盖客户端 relevant 玩家限制与广播迟到。连带修：双人跳过难度面板后 `aiQuality` 为空，`_startBattle` BGM 固定 Normal（原会误切 Hard）。
 - **待实跑**：双人两机点开始应直达技能选择、无 AI 难度面板；单人仍显示 AI 面板。日志 `[P7][Mode][Server/GS] 广播`、`[P7][Mode][Client/GS] 收到`、`[P7][Mode][Client] 模式已缓存`；若双人仍弹面板，看真人数是否为 2、广播是否到达、是否被 Pending 缓存后未在 Init 取用。静态检查：三文件括号/块配对 delta=0，IDE 无 error（仅既有引擎全局告警）。
 
-## 消行飘字改客户端生成（2026-11-29，已 push BuildVersion 341，待实跑判定 bug 是否修复）
+## 消行飘字改客户端生成（2026-11-29，✅ 已实跑通过：bug 已修复 + 位置/Q弹动效已调好，最终 BuildVersion 345）
 
 用户要求验证官方是否修复「客户端 3D 挂件拿不到 UMG」bug。API 层已具备条件：`WoWWidgetComponentBase:GetUserWidgetObject` 现为 `@realm Both`（客户端参数可省/取本地玩家 widget）、`WoWClientCustomUIText:SetTextContent/SetTextColor` 为 `@realm ClientOnly`；资源 `46_ActorPreset_1269798043` 在活动工程 `AssetRef.lua` **已注册**（此前"占位未注册"是误判）。
 - **开关（代码内硬开关，防配置未同步）**：`EnvLua/Client/Tetris/ScorePopupClient.lua` 的 `SPAWN_SIDE="Client"`、`EnvLua/Server/Actor/ClassicGameState.lua` 的 `POPUP_SPAWN_SIDE="Client"`。两份 Config 的 `ScorePopup.SpawnSide` 仅文档；要回退须同时改这两处为 "Server"。
@@ -342,4 +342,15 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **判定日志**：`[Popup][Client][DIAG] wc拿到=.. uw拿到(旧bug点)=.. GetWidgetFromName可用=.. score文本控件拿到=.. SetTextContent写入成功=..`，末行 `[Popup][Client] 结论：... 官方 bug 已修复` 或 `[Popup][Client][WARN] 12 次重试仍未写入文本（bug 未修复？）`。服务端 `[Popup][Server/GS] 广播 P7_PopupFx fromKey=..`。
 - **✅ 实跑结论（2026-11-29）：官方 bug 已修复**。用户反馈「能显示了」——客户端 `wc:GetUserWidgetObject()` 已能拿到本地玩家 UMG、`GetWidgetFromName("score")` + `SetTextContent` 客户端链路全通。后续可评估把其它 3D UI（BigFrame3D/背景挂件等）也切客户端生成。
 - **位置修正（同日，BuildVersion 344）**：飘字初版被盘面挡住，根因 Common 配置 `ScorePopup.DistanceFrontM = -0.51`（沿 forward 往后退 0.51m）；已改 `+0.51`（往前移，与 Server 配置一致）。两份 Config 的 forward 定义 `(-right.Y, right.X)` 相同，改 Common 一处即生效（客户端 `ScorePopupClient` 读 Common）。
+- **Q弹动效（同日，BuildVersion 345）**：用户要求飘字尺寸 0→最终尺寸1.1倍→回落到1倍、丝滑 Q弹。实现：`ScorePopupClient.easeOutBack`（标准公式 c1=1.70158，峰值≈1.099@ t≈0.6，起止连续）、`playPopAnim` 用递归 `AddTimerOnce` 每 `PopAnimInterval=0.025s` 调 `SetActorScale3D`（≈40fps）。Actor 创建时 scale=0.001，文本写入成功且显示后才启动动画，总时长 `PopAnimDuration=0.45s`。两份 Config 已加这两个参数（Server 模式旧飘字未做动画，参数仅 Client 生效）。
+
+### 可复用经验（本次总结）
+
+1. **API realm 注解会随引擎版本变化，历史实跑结论会过期**：2026-11-17 判定"客户端 3D 挂件不可行"，2026-11-29 复验已修复。判据是 Core/LuaHint 当前注解（`GetUserWidgetObject` 现为 `@realm Both`、`WoWClientCustomUIText:SetTextContent` 为 `@realm ClientOnly`）+ 实跑 DIAG 日志；不要拿旧结论直接否定新方案。用「先看当前 LuaHint → 写诊断日志 → 实跑判定 → 回填 Context」闭环。
+2. **资源 key 是否注册必须查活动工程目录**：`46_ActorPreset_1269798043` 本地 Preset 无、活动工程 AssetRef 实为 true，之前"占位未注册"是误判。查 key 一律去 `C:\Program Files\WOW Editor Pro\Game\download\<id>\EnvLua\Preset\AssetRef.lua`。
+3. **生成端切换用代码内硬开关，别只靠共享配置**：Common 配置曾因未同步读到旧值导致双端重复生成；本次 `SPAWN_SIDE`/`POPUP_SPAWN_SIDE` 两处硬开关同改，配置字段仅作文档。
+4. **客户端 Actor 不跨端 → 双人表现需服务端中转 + 发送方过滤**：自己盘本地当帧弹（零延迟），对方盘经 `P7_PopupFx(fromKey,seat,...)` 广播由对方客户端本地生成；`fromKey==selfKey` 过滤自己防双份（同 ClearFx/GarbageFx 范式）。AI 用 fromKey=0 不过滤。
+5. **位置朝前/朝后的符号坑**：`forward=(-right.Y,right.X)`，`DistanceFrontM` 正=往前、负=往后；初版 -0.51 往后退被盘面挡住，改 +0.51 即正常。两份 Config 的 forward 定义相同，改 Common 一处即生效。
+6. **Q弹/丝滑缩放用 easeOutBack + 递归 AddTimerOnce**：`easeOutBack` 峰值≈1.099（正好 1.1 倍超调）、起止连续，配 `SetActorScale3D` 每 0.025s 一步（≈40fps）即丝滑；不用 `AddTimer(...,0)`（实测不触发）。动画要在「文本写入成功且 Actor 显示后」才启动，否则看不到起手。
+7. **诊断日志 warn-once/diag-once 是验证引擎行为的关键手段**：本轮 `[Popup][Client][DIAG]` 逐步骤打印（wc/uw/子控件/写入），实跑一次即定位"bug 是否修复"；验证通过后保留（只打一次不刷屏），便于后续回归。
 

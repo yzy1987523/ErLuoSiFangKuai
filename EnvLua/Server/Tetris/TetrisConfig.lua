@@ -362,6 +362,9 @@ TetrisConfig.ScorePopup = {
     ScoreForScaleMin = 100,               -- 消 1 行 = 100 分
     ScoreForScaleMax = 400,               -- 400 分及以上封顶
     Scale = { X = 5, Y = 5, Z = 5 },     -- CreateActor 创建时的基准缩放；显示时由 SetActorScale3D 按分数覆盖
+    -- [Q弹动效] easeOutBack：尺寸 0→峰值≈1.1×→回落到 1.0×（仅 Client 模式生效；Server 模式旧飘字未做动画）
+    PopAnimDuration = 0.45,
+    PopAnimInterval = 0.025,
     RotationBiasByIndex = { [1] = 0, [2] = 0 },  -- 双盘朝向额外偏航（度）
     Format = "+%d",                      -- 文本格式：+XX
 
