@@ -157,6 +157,31 @@ function ClientUI:Image(id, key)
     end)
 end
 
+-- [BO3] 图片控件染色（黑/白胜利标记用）：Color=FVector，传 {0,0,0}=黑 / {1,1,1}=白。
+function ClientUI:ImageColor(id, rgb)
+    if not id or type(rgb) ~= "table" then return end
+    local ok, color = pcall(function()
+        return Game:ConstructFVectorByLuaTable({ X = rgb[1] or 0, Y = rgb[2] or 0, Z = rgb[3] or 0 })
+    end)
+    if not ok or not color then return end
+    writeWidget(id, function(target)
+        CustomUIAPI.SetImageWidgetColor(self.ps, target, color)
+    end)
+end
+
+-- [BO3] 按双方胜局数刷新头像框上方胜利标记：黑=未获、白=已获，按顺序点亮。
+-- myWins/oppWins 0~2；标记数组 [1]/[2] 对应第1/第2胜。
+function ClientUI:SetWinMarks(myWins, oppWins)
+    local A = Config.AvatarUI or {}
+    local M = A.WinMarks or {}
+    local white, black = { 1, 1, 1 }, { 0, 0, 0 }
+    for i = 1, 2 do
+        self:ImageColor((M.Self or {})[i], (myWins or 0) >= i and white or black)
+        self:ImageColor((M.Opp or {})[i], (oppWins or 0) >= i and white or black)
+    end
+    print("[ClientUI][WinMark] my=" .. tostring(myWins) .. " opp=" .. tostring(oppWins))
+end
+
 -- 按钮换图专用：按钮控件必须用 SetButtonNormalImage / SetButtonPressedImage；
 -- SetImageWidgetContent 是图片控件专用，对按钮静默失败（多语言切换按钮图不换的根因）。
 -- key 为资源 key 字符串（如 "23_ImagePreset_xxx"），内部转 AssetRef 句柄。

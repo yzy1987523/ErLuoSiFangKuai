@@ -194,7 +194,7 @@ function TetrisClientBattle:OnPopupFx(fromKey, seat, rows, delta, combo)
     pcall(function() ComboSpriteClient.Show(self.host, rend, rows) end)
 end
 
--- 一局只结算一次：上报胜负到服务端（胜数榜赢+1输不扣）。
+-- 一局只结算一次：胜负上报（排行榜/引擎）由 TetrisClient:_endBattle 按 BO3 回合/最终决策。
 function TetrisClientBattle:_settle(win, reason)
     if self._settled then return end
     self._settled = true
@@ -202,27 +202,13 @@ function TetrisClientBattle:_settle(win, reason)
     self.running = false
     self.input:Disable()
     print("[P5] 结算: win=" .. tostring(win) .. " reason=" .. tostring(reason) .. " selfKey=" .. tostring(self.selfKey))
-    local ok, gsOrErr = pcall(function()
-        local gs = Game:GetGameState()
-        if gs then gs:CallServerFunction("P5_ReportResult", win and true or false, self.selfKey) end
-    end)
-    if not ok then print("[P5] 结算上报失败: " .. tostring(gsOrErr)) end
 
-    -- 回调 TetrisClient 显示结算面板（带双方分数）
+    -- 回调 TetrisClient 显示结算面板（带双方分数）+ 决定是否上报排行榜
     if self.onSettle then
         local myScore = (self.localGame and self.localGame.board.score) or 0
         local oppScore = self._lastOppScore or 0
         pcall(self.onSettle, win, myScore, oppScore)
     end
-
-    -- 结算后延迟请求排行榜，验证上榜数据（服务端 SubmitScore+RefreshRank 需时间）
-    local selfRef = self
-    self.host:AddTimerOnce(0.8, function()
-        pcall(function()
-            local gs = Game:GetGameState()
-            if gs then gs:CallServerFunction("P5_RequestLeaderboard") end
-        end)
-    end)
 end
 
 -- 排行榜数据到达（后续接 UI 面板，P5 先存起来）

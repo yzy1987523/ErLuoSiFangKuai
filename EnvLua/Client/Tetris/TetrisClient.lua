@@ -20,6 +20,7 @@ local YazhuPanelClient = require("EnvLua.Client.Tetris.UI.YazhuPanelClient")
 local HelpPanelClient = require("EnvLua.Client.Tetris.UI.HelpPanelClient")
 local ChengzhangPanelClient = require("EnvLua.Client.Tetris.UI.ChengzhangPanelClient")
 local QiandaoPanelClient = require("EnvLua.Client.Tetris.UI.QiandaoPanelClient")
+local JiesuanPanelClient = require("EnvLua.Client.Tetris.UI.JiesuanPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261128c")
@@ -67,7 +68,10 @@ function TetrisClient:new(host)
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
     o._betGen = 0               -- [Yazhu] 押注代号（与服务端握手，独立于 ready gen）
     o._betHandled = false       -- [Yazhu] 本局是否已处理 BetDone（幂等）
-    o.betAmount = 0             -- [Yazhu] 本机押注额（成功提示用）
+    o.betAmount = 0             -- [Yazhu] 双方取小后的最终押注额（双方 BetDone 后同步）
+    -- [BO3] 临时胜局计数（回开始界面清零）：myWins/oppWins 谁先到 2 谁赢整场
+    o.myWins = 0
+    o.oppWins = 0
     o._modeInfo = nil           -- [P7] 服务端权威模式 {isVersus,playerCount}，点开始时决定是否跳过 AI 难度面板
     o.pieceQueue = nil          -- [PieceQueue] 服务端统一方块序号序列（nil=回退本地随机）
     o.pieceQueueLen = 0         -- [PieceQueue] 序列长度（跨端 table 不可 #，必须显式传）
@@ -480,6 +484,13 @@ function TetrisClient:Init()
         onClose = function() end,
     })
 
+    -- [JiesuanPanel] 客户端结算界面：BO3 回合/最终结算 + 下一局/返回按钮
+    self.jiesuanPanel = JiesuanPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onNextRound = function() selfRef:_onNextRound() end,
+        onBack = function() selfRef:_onFinalBack() end,
+    })
+
     -- [HelpPanel] 客户端详细帮助界面：动态 UMG 负责 3 页（技能/道具/操作）+ 页签切换
     self.helpPanel = HelpPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
@@ -738,6 +749,9 @@ end
 
 -- ===== 流程状态转换 =====
 function TetrisClient:_onStartGame()
+    -- [BO3] 新的一场：清零临时胜局计数（回合结算不清零，只有回开始界面/点开始才清零）
+    self.myWins, self.oppWins = 0, 0
+    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(0, 0) end
     self._allReadyHandled = false   -- 新一局：允许再次处理全员就绪广播
     self._betHandled = false        -- [Yazhu] 新一局：允许再次处理押注完成广播
     self:_requestModeInfo(4)        -- [P7] 点开始时刷新权威模式（此时玩家已生成，避免开局早期误判）
@@ -1037,20 +1051,101 @@ function TetrisClient:_startBattle()
     end
 end
 
+-- [BO3] 一局结束：累计胜局 → 判定回合/最终 → 显示新结算界面。
+-- 回合结算不上传排行榜；最终结算才让服务端 SubmitScore/RefreshRank + 引擎上报。
 function TetrisClient:_endBattle(win, score, opponentScore)
     self.phase = "settle"
     if self.audio then
         if win then self.audio:PlayWin() else self.audio:PlayLose() end
         self.audio:StopBGM()
     end
-    local winnerName = win and (self.myName or "YOU") or self:GetAIName()
-    self.ui:ShowSettle(score or 0, opponentScore or 0, winnerName, self.myName, self.oppName)
+    -- 累计胜局（临时，回开始界面清零）
+    if win then self.myWins = (self.myWins or 0) + 1
+    else self.oppWins = (self.oppWins or 0) + 1 end
+    local final = (self.myWins >= 2 or self.oppWins >= 2)
+    local winnerIsMe = (self.myWins >= 2)   -- 最终时以此定整场胜者；回合时用本局 win
+    if not final then winnerIsMe = (win == true) end
+    -- [BO3] 头像框上方胜利标记：按累计胜局点亮（第1胜亮第1个，第2胜亮第2个）
+    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(self.myWins, self.oppWins) end
+    print("[BO3][Client] 本局win=" .. tostring(win) .. " 累计 my=" .. tostring(self.myWins) ..
+          " opp=" .. tostring(self.oppWins) .. " final=" .. tostring(final) ..
+          " winnerIsMe=" .. tostring(winnerIsMe) .. " bet=" .. tostring(self.betAmount or 0))
+
+    -- 上报胜负：回合 final=false（服务端只停AI不上传）；最终 final=true（上传排行榜+引擎）
+    local selfRef = self
+    local ok, err = pcall(function()
+        local gs = Game:GetGameState()
+        if gs then gs:CallServerFunction("P5_ReportResult", win and true or false, selfRef.selfKey or 0, final) end
+    end)
+    if not ok then print("[BO3] 结算上报失败: " .. tostring(err)) end
+    if final then
+        -- 最终结算按押注额增减豆子（客户端存档镜像；真人对战取小后的押注额，单人=0）
+        local bet = tonumber(self.betAmount) or 0
+        if bet > 0 then
+            local before = SaveConfig.GetBeans()
+            if winnerIsMe then
+                SaveConfig.SetBeans(before + bet)
+            else
+                SaveConfig.SpendBeans(bet)   -- 余额不足则不扣
+            end
+            print("[BO3] 押注结算 bet=" .. tostring(bet) .. " winnerIsMe=" .. tostring(winnerIsMe) ..
+                  " 豆 " .. tostring(before) .. " → " .. tostring(SaveConfig.GetBeans()) ..
+                  " 面板 text=" .. (winnerIsMe and ("+" .. bet) or ("-" .. bet)))
+        end
+        self.host:AddTimerOnce(0.8, function()
+            pcall(function()
+                local gs = Game:GetGameState()
+                if gs then gs:CallServerFunction("P5_RequestLeaderboard") end
+            end)
+        end)
+    end
+
+    -- 结算面板：新 UMG 显示本局/最终结果；旧预置结算保留不动（phase=settle 仍由旧 ExitBtn 可退出兜底）
+    if self.jiesuanPanel then
+        self.jiesuanPanel:Open({
+            final = final, winnerIsMe = winnerIsMe,
+            myName = self.myName, oppName = self.oppName,
+            myScore = score or 0, oppScore = opponentScore or 0,
+            myWins = self.myWins or 0, oppWins = self.oppWins or 0,
+            bet = self.betAmount or 0,
+        })
+    end
+end
+
+-- [BO3] 回合结算按钮「开始下一局」：关结算 → 重置本局 ready 幂等 → 进技能选择；
+-- 对方也选好后走既有 P7_PlayerReady/AllReady 握手直接进下一局游戏（无 AI 难度/押注界面）。
+function TetrisClient:_onNextRound()
+    if self.phase ~= "settle" then return end
+    print("[BO3][Client] 开始下一局 → 技能选择 my=" .. tostring(self.myWins) .. " opp=" .. tostring(self.oppWins))
+    if self.jiesuanPanel then self.jiesuanPanel:Close() end
+    self._allReadyHandled = false   -- 新一局：允许再次处理 AllReady 广播
+    self._readyGen = (self._readyGen or 0)          -- 代号沿用递增，由 OnAllReady 推进，不重置
+    if self.battle then pcall(function() self.battle:Stop() end) end
+    self.battle = nil                -- 上一局 battle 已结算停盘，丢弃引用
+    self.phase = "select"            -- 先离开 settle，避免旧结算 ExitBtn 误触
+    -- [midpanel] 重开/重进技能选择时显示遮挡图；下一局 ShowLoading 会 HideForce 隐藏
+    if self.ui and self.ui.ShowForce then self.ui:ShowForce(Config.PreStartCover) end
+    self:_enterSkillSelect()
+end
+
+-- [BO3] 最终结算按钮「返回」：回开始界面 + 清零临时胜局/押注。
+function TetrisClient:_onFinalBack()
+    if self.phase ~= "settle" then return end
+    if self.jiesuanPanel then self.jiesuanPanel:Close() end
+    self.myWins, self.oppWins = 0, 0
+    self.betAmount = 0
+    self:_onSettleExit()
 end
 
 function TetrisClient:_onSettleExit()
     if self.phase ~= "settle" then return end
-    -- 对局清理（服务端胜负上报已由 Battle 的 _settle 完成）
+    -- 对局清理（服务端胜负上报已由 _endBattle 完成）
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
+    if self.jiesuanPanel then self.jiesuanPanel:Close() end
+    -- [BO3] 回开始界面清零临时胜局/押注 + 胜利标记复位黑
+    self.myWins, self.oppWins = 0, 0
+    self.betAmount = 0
+    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(0, 0) end
     self.ui:OnExitClicked()
     if self.startPanel then self.startPanel:Show() end   -- 结算退出回开始界面
     self.phase = "prepare"
@@ -1111,6 +1206,7 @@ function TetrisClient:OnDestroy()
     if self.helpPanel then self.helpPanel:Destroy(); self.helpPanel = nil end
     if self.chengzhangPanel then self.chengzhangPanel:Destroy(); self.chengzhangPanel = nil end
     if self.qiandaoPanel then self.qiandaoPanel:Destroy(); self.qiandaoPanel = nil end
+    if self.jiesuanPanel then self.jiesuanPanel:Destroy(); self.jiesuanPanel = nil end
 end
 
 return TetrisClient

@@ -793,7 +793,7 @@ TetrisConfig.UI = {
     GarbageRecvHint = ci("1_CreativeInstance_23643901821514970"),
 
     -- 对手分数文本控件：显示 self.opponent.board.score（对战 / 人机通用）
-    OpponentScoreLabel = ci("1_CreativeInstance_23643901631192115"),
+    OpponentScoreLabel = ci("1_CreativeInstance_23643901269754603"),
 }
 
 -- ===================== 道具消除提示图登记（编辑器编号 02/03/04） =====================
@@ -1129,7 +1129,7 @@ TetrisConfig.SkillSelectTexts = {
 -- ===================== 名字组件（对局 HUD：我方 / 对方 名字显示） =====================
 TetrisConfig.NameUI = {
     SelfName = ci("1_CreativeInstance_23643899410907749"),  -- 我方名字组件（显示自己昵称）
-    OppName  = ci("1_CreativeInstance_23643901522693787"),  -- 对方名字组件（显示对手昵称 / AI 角色名）
+    OppName  = ci("1_CreativeInstance_23643901189670902"),  -- 对方名字组件（显示对手昵称 / AI 角色名）
 }
 
 -- ===================== 准备阶段空闲展示版（开局前置，默认显示） =====================
@@ -1396,7 +1396,7 @@ TetrisConfig.LangUI = {
         -- ===== 文本类多语言（zh / en / ar）=====
         { txt = ci("1_CreativeInstance_23643901113237865"),
           texts = { "加载中...", "Loading...", "جارٍ التحميل..." } },
-        { txt = ci("1_CreativeInstance_23643900932765917"), texts = { "积分", "Points", "النقاط" } },
+        { txt = ci("1_CreativeInstance_23643901167196824"), texts = { "积分", "Points", "النقاط" } },
         { txt = ci("1_CreativeInstance_23643900715792746"), texts = { "积分", "Points", "النقاط" } },
         { txt = ci("1_CreativeInstance_23643902159186511"),
           texts = { "按最高胜场排名", "Ranked by Most Wins", "الترتيب حسب عدد الانتصارات" } },
@@ -1419,7 +1419,7 @@ TetrisConfig.AvatarUI = {
     -- OppAvatar  = ci("1_CreativeInstance_23643902263045933"),  -- 对方头像组件（你给的顺序为 对方/我方）
     -- 头像 icon（实际显示头像图片的子控件）
     SelfAvatarIcon = ci("1_CreativeInstance_23643901196455156"),  -- 我方头像 icon 组件
-    OppAvatarIcon  = ci("1_CreativeInstance_23643898469663973"),  -- 对方头像 icon 组件（顺序同上为 对方/我方）
+    OppAvatarIcon  = ci("1_CreativeInstance_23643899284925003"),  -- 对方头像 icon 组件（顺序同上为 对方/我方）
     -- 头像图片候选池（AssetRef 图片键）：开局随机分配，真人/AI 都从这里取；2 人时保证双方不同。
     -- 注：下方第 2、3 项当前为同一张图(181444908600059)，系重复录入；AssignAvatars 已去重，
     --      故实际可用为 4 张。如你确实想要 5 张不同的，把第 3 项换成另一张图的键即可。

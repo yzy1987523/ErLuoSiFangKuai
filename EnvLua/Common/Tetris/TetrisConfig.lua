@@ -860,7 +860,7 @@ TetrisConfig.UI = {
     GarbageRecvHint = ci("1_CreativeInstance_23643901821514970"),
 
     -- 对手分数文本控件：显示 self.opponent.board.score（对战 / 人机通用）
-    OpponentScoreLabel = ci("1_CreativeInstance_23643901631192115"),
+    OpponentScoreLabel = ci("1_CreativeInstance_23643901269754603"),
 }
 
 -- ===================== 道具消除提示图登记（编辑器编号 02/03/04） =====================
@@ -1225,7 +1225,7 @@ TetrisConfig.SkillTipTexts = {
 -- ===================== 名字组件（对局 HUD：我方 / 对方 名字显示） =====================
 TetrisConfig.NameUI = {
     SelfName = ci("1_CreativeInstance_23643899410907749"),  -- 我方名字组件（显示自己昵称）
-    OppName  = ci("1_CreativeInstance_23643901522693787"),  -- 对方名字组件（显示对手昵称 / AI 角色名）
+    OppName  = ci("1_CreativeInstance_23643901189670902"),  -- 对方名字组件（显示对手昵称 / AI 角色名）
 }
 
 -- ===================== 准备阶段空闲展示版（开局前置，默认显示） =====================
@@ -1496,7 +1496,7 @@ TetrisConfig.LangUI = {
         { txt = ci("1_CreativeInstance_23643901113237865"),
           texts = { "加载中...", "Loading...", "جارٍ التحميل..." } },
         -- 积分（2 处位置）
-        { txt = ci("1_CreativeInstance_23643900932765917"), texts = { "积分", "Points", "النقاط" } },
+        { txt = ci("1_CreativeInstance_23643901167196824"), texts = { "积分", "Points", "النقاط" } },
         { txt = ci("1_CreativeInstance_23643900715792746"), texts = { "积分", "Points", "النقاط" } },
         -- 按最高胜场排名（排行榜标题）
         { txt = ci("1_CreativeInstance_23643902159186511"),
@@ -1524,7 +1524,7 @@ TetrisConfig.AvatarUI = {
     -- OppAvatar  = ci("1_CreativeInstance_23643902263045933"),  -- 对方头像组件（你给的顺序为 对方/我方）
     -- 头像 icon（实际显示头像图片的子控件）
     SelfAvatarIcon = ci("1_CreativeInstance_23643901196455156"),  -- 我方头像 icon 组件
-    OppAvatarIcon  = ci("1_CreativeInstance_23643898469663973"),  -- 对方头像 icon 组件（顺序同上为 对方/我方）
+    OppAvatarIcon  = ci("1_CreativeInstance_23643899284925003"),  -- 对方头像 icon 组件（顺序同上为 对方/我方）
     -- 头像图片候选池（AssetRef 图片键）：开局随机分配，真人/AI 都从这里取；2 人时保证双方不同。
     -- 注：下方第 2、3 项当前为同一张图(181444908600059)，系重复录入；AssignAvatars 已去重，
     --      故实际可用为 4 张。如你确实想要 5 张不同的，把第 3 项换成另一张图的键即可。
@@ -1534,6 +1534,18 @@ TetrisConfig.AvatarUI = {
         "23_ImagePreset_181444908600059",
         "23_ImagePreset_181442334583358",
         "23_ImagePreset_181441512885511",
+    },
+    -- [BO3] 头像框上方胜利标记（各2个，默认黑色，胜1局点亮第1个、胜2局点亮第2个）。
+    -- 索引 1/2 对应第1/第2胜；颜色黑={0,0,0} 白={1,1,1}，CustomUIAPI.SetImageWidgetColor。
+    WinMarks = {
+        Self = {
+            ci("1_CreativeInstance_23643899327801627"),  -- win_1_0 我方第1胜
+            ci("1_CreativeInstance_23643898491576513"),  -- win_1_1 我方第2胜
+        },
+        Opp = {
+            ci("1_CreativeInstance_23643898831453324"),  -- win_0_0 对方第1胜
+            ci("1_CreativeInstance_23643898316553045"),  -- win_0_1 对方第2胜
+        },
     },
 }
 
@@ -1601,6 +1613,18 @@ TetrisConfig.Yazhu = {
 -- [客户端资源面板] 签到界面 qiandaopanel（累计七日，本期只展示）。
 TetrisConfig.SignInUI = {
     PanelClientKey = "51_UMGPreset_CustomAsset-3-10054-be0f50146eec5be805c227904f06a9d52980967bb0437a85cc1882af7ceb7300",
+}
+
+-- [客户端资源面板] 结算界面 endpanel（新结算 UMG）。3局2胜：回合结算显示胜局数、最终结算显示豆数增减。
+TetrisConfig.SettleUI = {
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-3478-ecaaaed3eda0bcc43364650ea256bee2280cf171104a2cb29b001c267f9ac17d",
+    -- 文案三语 {zh,en,ar}：title_0/title_1 固定；title_2 与按钮文字随回合/最终切换
+    TitlePlayer = { "玩家",     "Player",      "لاعب" },
+    TitleScore  = { "积分",     "Points",      "النقاط" },
+    TitleWins   = { "获胜局数", "Wins",        "مرات الفوز" },
+    TitleBeans  = { "豆数",     "Beans",       "الفاصولياء" },
+    BtnNext     = { "开始下一局", "Next Round", "ابدأ الجولة التالية" },
+    BtnBack     = { "返回",     "Back",        "رجوع" },
 }
 
 -- [客户端资源面板] 成长界面 chengzhangpanel（成就 11 项/每页 3 项 + 等级 10 级/每页 4 项，本期只展示）。

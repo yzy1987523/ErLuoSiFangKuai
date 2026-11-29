@@ -1249,13 +1249,19 @@ end
 -- 防止客户端误判/虚报。双人模式双方各有独立影子盘，权威标记可靠但胜负仍沿用客户端上报（不干涉对战结果）。
 -- 【引擎上报】GameOutcomeAPI.SetTeamRoundOutcome / BattleDataAPI.SetPlayerIntegral 均 ServerOnly，
 -- 只能在这里调；队伍 ID 取 PlayerAPI.GetPlayerTeamID，取不到回退玩家列表序号。
-function ClassicGameState:P5_ReportResult(win, playerKey)
-    print("[P5][Server/GS] ReportResult 自报win=" .. tostring(win) .. " playerKey=" .. tostring(playerKey))
+function ClassicGameState:P5_ReportResult(win, playerKey, final)
+    print("[P5][Server/GS] ReportResult 自报win=" .. tostring(win) .. " playerKey=" .. tostring(playerKey) ..
+          " final=" .. tostring(final))
     -- [结算] 停掉服务端 AI：真人先顶出时 AI 不会自停，否则它继续推进/广播快照；
     -- 同时确保下局 StartAI 一定 new 出全新棋盘（配合 StartAI 的强制重建）。
     if self._p3Driver then
         pcall(function() self._p3Driver:Stop() end)
         self._p3Driver = nil
+    end
+    -- [BO3] 回合结算不上传排行榜、不做引擎胜负上报；仅最终结算（有人累计2胜）才上报。
+    if final ~= true then
+        print("[P5][Server/GS] 回合结算：跳过排行榜/引擎上报")
+        return
     end
     local okCfg, Config = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
     if not okCfg or not Config then return end
