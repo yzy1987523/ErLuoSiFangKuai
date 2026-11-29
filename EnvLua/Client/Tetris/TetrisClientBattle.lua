@@ -226,6 +226,7 @@ function TetrisClientBattle:OnPlayerInfo(list)
     if type(list) ~= "table" then return end
     local myName, myAvatar, oppName, oppAvatar = nil, 0, nil, nil
     local oppFound = false
+    self._oppPlayerKey = 0
     for _, e in ipairs(list) do
         if type(e) ~= "table" then goto continue end
         if e.playerKey == self.selfKey then
@@ -235,6 +236,7 @@ function TetrisClientBattle:OnPlayerInfo(list)
             oppName = e.name
             oppAvatar = e.avatarIndex or 0
             oppFound = true
+            self._oppPlayerKey = e.playerKey or 0
         end
         ::continue::
     end
@@ -244,7 +246,9 @@ function TetrisClientBattle:OnPlayerInfo(list)
     end
     print("[P7] 玩家信息: 我方=" .. tostring(myName) .. " idx=" .. tostring(myAvatar) ..
         " 对方=" .. tostring(oppName) .. " idx=" .. tostring(oppAvatar))
-    if self.onPlayerInfo then pcall(self.onPlayerInfo, myName, oppName, myAvatar, oppAvatar) end
+    if self.onPlayerInfo then
+        pcall(self.onPlayerInfo, myName, oppName, myAvatar, oppAvatar, self._oppPlayerKey)
+    end
 end
 
 function TetrisClientBattle:Start()

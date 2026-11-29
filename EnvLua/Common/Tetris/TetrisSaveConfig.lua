@@ -24,6 +24,11 @@ local TetrisSaveConfig = {
         WonBeans        = "Tetris.Eco.WonBeans",
         NoSkillWin      = "Tetris.Eco.NoSkillWin",
         BestQuadInMatch = "Tetris.Eco.BestQuadInMatch",
+        -- 已装备皮肤 item.id（0 = 默认外观）；服务端权威，客户端镜像随快照刷新
+        EquipFrame      = "Tetris.Eco.EquipFrame",
+        EquipBlock      = "Tetris.Eco.EquipBlock",
+        EquipBackground = "Tetris.Eco.EquipBackground",
+        EquipAvatar     = "Tetris.Eco.EquipAvatar",
     },
 
     -- 存档缺失 / 首次玩时的默认值
@@ -35,6 +40,7 @@ local TetrisSaveConfig = {
         Achievements = "", AchClaimed = "", OwnedItems = "", LevClaimed = "",
         PvPTotal = 25, PvPWin = 0, WinStreak = 0, MaxWinStreak = 0,
         WonBeans = 0, NoSkillWin = 0, BestQuadInMatch = 0,
+        EquipFrame = 0, EquipBlock = 0, EquipBackground = 0, EquipAvatar = 0,
     },
 }
 
@@ -66,6 +72,13 @@ function TetrisSaveConfig.GetBeans() return num(TetrisSaveConfig.Get("Beans")) e
 function TetrisSaveConfig.SetBeans(v)
     runtime.Beans = math.max(0, num(v))
     return runtime.Beans
+end
+
+-- 写入客户端运行时镜像（只用于已知字段；存档权威仍在服务端）
+function TetrisSaveConfig.Set(field, v)
+    if TetrisSaveConfig.Defaults[field] == nil then return nil end
+    runtime[field] = v
+    return v
 end
 
 -- 扣豆；余额不足返回 false 且不扣（仅客户端镜像用；权威扣豆在服务端）

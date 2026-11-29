@@ -31,6 +31,7 @@ local okEco, EconomyServer = pcall(require, "EnvLua.Server.Economy.EconomyServer
 if not okEco then EconomyServer = nil print("[Eco][WARN] EconomyServer 加载失败: " .. tostring(EconomyServer)) end
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
+local SkinApplyServer = require("EnvLua.Server.Tetris.SkinApplyServer")  -- [Skin] 换皮落地（大框/小框/背景/头像框）
 
 -- [自测钩子] 单开验证「第二方 3D Actor」链路：false=关闭（正式）。
 -- 用法：改 true → wow-sync.ps1 -Action push → 真机单开进对局，看 [SelfTest2P] 日志 + 第二方盘旁的 hold/next/+XX/特效。
@@ -673,6 +674,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P10_SignIn")            -- [Eco] 七日签到
         self:RegisterServerFunction("P10_ClaimAchievement")  -- [Eco] 领取成就奖励
         self:RegisterServerFunction("P10_ClaimLevel")        -- [Eco] 领取等级奖励
+        self:RegisterServerFunction("P10_EquipSkin")         -- [Skin] 装备皮肤（四类）
         self:RegisterServerFunction("P5_ReportMatchStats")   -- [Eco] 最终结算上报本场统计（无技能胜/四消）
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
@@ -874,6 +876,8 @@ function ClassicGameState:BroadcastBoardTransform(recomputeSeats)
                 end
             end
         end)
+        -- [Skin] 3D Actor 已生成，先用当前缓存的装备状态落地一次（seat 稍后确定会再刷）
+        pcall(function() SkinApplyServer.Apply(self) end)
     end
     local o0, r0, o1, r1 = g.o0, g.r0, g.o1, g.r1
 
@@ -935,6 +939,8 @@ function ClassicGameState:BroadcastBoardTransform(recomputeSeats)
         print("[P7][Server/GS] seat 归属缓存: 我方(真人)=seat" .. tostring(self._humanSeat) ..
             " 对方(AI)=seat" .. tostring(self._oppSeat))
     end
+    -- [Skin] seat 确定后按座位玩家重刷：3D 大框 front / 小框 / 背景 / 双方头像框
+    pcall(function() SkinApplyServer.Apply(self) end)
     -- [BigFrame3D] seat 刚确定：补灌「seat 未定时暂存」的 hold/next，消除大框初秒默认图
     self:_flushBigFramePending()
     -- [自测钩子] 单开时模拟第二方 3D Actor（真实双人自动跳过）
@@ -1467,6 +1473,26 @@ function ClassicGameState:P10_QueryEco(key)
     local ps = findPlayerStateByKey(key)
     if not ps then print("[Eco][WARN] QueryEco 找不到玩家 key=" .. tostring(key)); return end
     pcall(EconomyServer.QueryEco, self, ps, key)
+    -- [Skin] 读档后把该玩家装备缓存到服务端，供 3D 框/背景按座位落地
+    local okRead, f, b, bg, av = pcall(EconomyServer.ReadSkinIds, ps)
+    if okRead then
+        SkinApplyServer.SetPlayer(self, key, f, b, bg, av)
+        pcall(function() SkinApplyServer.Apply(self) end)
+    end
+end
+
+-- [Skin] C→S 装备皮肤：写档 + 广播 + 立即落地共享 3D 对象
+function ClassicGameState:P10_EquipSkin(key, skinType, itemId)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then print("[Skin][WARN] EquipSkin 找不到玩家 key=" .. tostring(key)); return end
+    local ok = pcall(EconomyServer.EquipSkin, self, ps, key, skinType, itemId)
+    if not ok then return end
+    local okRead, f, b, bg, av = pcall(EconomyServer.ReadSkinIds, ps)
+    if okRead then
+        SkinApplyServer.SetPlayer(self, key, f, b, bg, av)
+        pcall(function() SkinApplyServer.Apply(self) end)
+    end
 end
 
 function ClassicGameState:P10_SignIn(key, day)
@@ -1526,6 +1552,8 @@ function ClassicGameState:P5_RequestAI(quality, skillKey)
     end
     -- 难度键就绪后刷新背景灌图（几何可能早于本请求就绪，Ensure 内部幂等）
     self:_ensureBackgroundWidgets(0)
+    -- [Skin] 难度图刷新可能覆盖换皮图，随后按已装备皮肤补刷一次
+    pcall(function() SkinApplyServer.Apply(self) end)
 end
 
 -- ===== P5-5b：双人快照中转（广播给所有客户端；客户端按 senderKey 过滤自己）=====

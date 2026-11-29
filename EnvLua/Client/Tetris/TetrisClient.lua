@@ -23,6 +23,8 @@ local QiandaoPanelClient = require("EnvLua.Client.Tetris.UI.QiandaoPanelClient")
 local JiesuanPanelClient = require("EnvLua.Client.Tetris.UI.JiesuanPanelClient")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 local EconomyConfig = require("EnvLua.Common.Tetris.EconomyConfig")
+local SkinApplyClient = require("EnvLua.Client.Tetris.SkinApplyClient")
+local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
@@ -289,6 +291,41 @@ function TetrisClient:OnEcoUpdate(snap)
             SaveConfig.Get("AchClaimed"), SaveConfig.Get("LevClaimed"))
     end
     if self.ui and self.ui.RefreshBeans then self.ui:RefreshBeans() end
+    -- [Skin] 快照中含 Equip* 字段：同步到换皮状态并本地落地一次（服务端广播迟到时的兜底）
+    SkinApplyClient.SetState(self.selfKey,
+        SkinUtil.GetEquipped("frame"), SkinUtil.GetEquipped("block"),
+        SkinUtil.GetEquipped("background"), SkinUtil.GetEquipped("avatar"), self.selfKey)
+    self:ApplySkin()
+end
+
+-- [Skin] 装备皮肤：立即本地落地 + 上报服务端权威写档/广播
+function TetrisClient:EquipSkin(skinType, itemId)
+    print("[Skin][Client] EquipSkin 进入 skinType=" .. tostring(skinType) .. " id=" .. tostring(itemId) ..
+        " selfKey=" .. tostring(self.selfKey))
+    if not SkinUtil.IsSkinType(skinType) then
+        print("[Skin][Client] EquipSkin 类型不合法，已返回")
+        return false
+    end
+    local id = SkinUtil.NormalizeId(itemId)
+    SkinUtil.SetEquipped(skinType, id)
+    self:ApplySkin()
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if okGs and gs then
+        pcall(function() gs:CallServerFunction("P10_EquipSkin", self.selfKey or 0, skinType, id) end)
+    end
+    print("[Skin][Client] 装备上报 type=" .. tostring(skinType) .. " id=" .. tostring(id))
+    return true
+end
+
+-- [Skin] 统一落地入口（2D 头像框/头像 + 双盘 cube 模型）
+function TetrisClient:ApplySkin()
+    local battle = self.battle or Battle.Current
+    pcall(function()
+        SkinApplyClient.Apply(self.ui, self.selfKey,
+            (battle and battle._oppPlayerKey) or 0,
+            battle and battle.localRenderer or nil,
+            battle and battle.oppRenderer or nil)
+    end)
 end
 
 function TetrisClient:OnSignInResult(day, beans, itemId)
@@ -698,6 +735,9 @@ function TetrisClient:_openSkinPanel()
         onBeansChanged = function()
             if self.startPanel then self.startPanel:Refresh() end
         end,
+        onEquip = function(skinType, itemId)
+            self:EquipSkin(skinType, itemId)
+        end,
     })
 end
 
@@ -1083,10 +1123,12 @@ function TetrisClient:_startBattle()
             if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list) end
         end
         -- 回调：玩家名字 + 头像序号 → 写对局 HUD（并缓存名字供结算拼整句用）
-        self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar)
+        self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar, oppKey)
             selfRef.myName = myName
             selfRef.oppName = oppName
             if selfRef.ui then selfRef.ui:SetPlayerInfo(myName, oppName, myAvatar, oppAvatar) end
+            -- [Skin] 头像序号图先写，再用已装备皮肤覆盖（头像框/头像/cube）
+            selfRef:ApplySkin()
         end
         -- 难度传给 AI（单人时 Battle 会用服务端 AI，难度影响 quality）
         self.battle.quality = self.aiQuality or 0.8
@@ -1113,6 +1155,8 @@ function TetrisClient:_startBattle()
         print("[TetrisClient] _startBattle 失败: " .. tostring(err))
         return
     end
+    -- [Skin] 双盘 renderer 已建好，立即套用方块皮肤（对手 key 可能还未到，到时 OnPlayerInfo 再补）
+    self:ApplySkin()
 
     -- 音效：开局确认（切曲）。真人对战不经 AI 难度面板、aiQuality 为空，固定用 Normal 避免误切 Hard
     if self.audio then

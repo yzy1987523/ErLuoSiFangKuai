@@ -24,6 +24,16 @@ function ClassicGameState:P10_EcoUpdate(snap)
     pcall(Client.Current.OnEcoUpdate, Client.Current, snap)
 end
 
+-- [Skin] 服务端广播四类已装备皮肤（全玩家可见，用于双方头像框/方块/头像）
+function ClassicGameState:P10_SkinState(key, frame, block, background, avatar)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or not Client.Current then return end
+    local okS, SkinApplyClient = pcall(require, "EnvLua.Client.Tetris.SkinApplyClient")
+    if not okS then return end
+    pcall(SkinApplyClient.SetState, key, frame, block, background, avatar, Client.Current.selfKey)
+    pcall(Client.Current.ApplySkin, Client.Current)
+end
+
 function ClassicGameState:P10_SignInResult(key, day, beans, itemId)
     local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
     if not okC or not Client.Current or not Client.Current.OnSignInResult then return end

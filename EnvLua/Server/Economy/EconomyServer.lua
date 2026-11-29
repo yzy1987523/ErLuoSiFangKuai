@@ -8,8 +8,14 @@ local EconomyConfig = require("EnvLua.Common.Tetris.EconomyConfig")
 local SaveConfig    = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 local Progress      = require("EnvLua.Common.Tetris.TetrisProgressConfig")
 local SkinConfig    = require("EnvLua.Server.Economy.SkinConfig")
+local SkinUtil      = require("EnvLua.Common.Tetris.SkinUtil")
 
 local EconomyServer = {}
+
+-- RPC 用英文类型名 → SkinConfig 中文类型（避免协议里传中文）
+local SKIN_TYPE_TO_ITEM_TYPE = {
+    frame = "配套框", block = "方块皮肤", background = "2D背景", avatar = "头像",
+}
 local Keys, Defaults = EconomyConfig.Keys, EconomyConfig.Defaults
 
 local function num(v) return tonumber(v) or 0 end
@@ -100,6 +106,52 @@ function EconomyServer.BroadcastSnapshot(gs, key, ctx)
           " exp=" .. tostring(ctx.Exp) .. " lv=" .. tostring(ctx.Level))
 end
 
+-- ===== 换皮：已装备状态广播 + 装备写入 =====
+-- 四字段一次广播（扁平参数，避免嵌套 table 跨端风险）；客户端按 key 过滤自己。
+function EconomyServer.BroadcastSkinState(gs, key, ctx)
+    if not gs or not ctx then return end
+    pcall(function()
+        gs:CallClientFunctionMulticast("P10_SkinState", key,
+            ctx.EquipFrame or 0, ctx.EquipBlock or 0,
+            ctx.EquipBackground or 0, ctx.EquipAvatar or 0)
+    end)
+    print("[Skin][Server] 广播装备 key=" .. tostring(key) ..
+        " frame=" .. tostring(ctx.EquipFrame) .. " block=" .. tostring(ctx.EquipBlock) ..
+        " bg=" .. tostring(ctx.EquipBackground) .. " avatar=" .. tostring(ctx.EquipAvatar))
+end
+
+function EconomyServer.ReadSkinIds(ps)
+    local ctx = readAll(ps)
+    return ctx.EquipFrame or 0, ctx.EquipBlock or 0, ctx.EquipBackground or 0, ctx.EquipAvatar or 0
+end
+
+-- C→S P10_EquipSkin：服务端校验类型/合法性后写档 + 回传全量快照 + 广播给所有客户端。
+-- 说明：商店购买目前仍走客户端本地解锁（无购买 RPC），此处只校验 item 合法与类型匹配，
+--       不拦截 OwnedItems，避免现有装扮流程被卡住；真实购买权威接入后可在此加归属校验。
+function EconomyServer.EquipSkin(gs, ps, key, skinType, itemId)
+    local field = SkinUtil.SaveFields[skinType]
+    local itemType = SKIN_TYPE_TO_ITEM_TYPE[skinType]
+    if not field or not itemType then
+        print("[Skin][WARN] 非法皮肤类型 type=" .. tostring(skinType))
+        return false
+    end
+    local id = SkinUtil.NormalizeId(itemId)
+    if id > 0 then
+        local item = SkinConfig.Get(id)
+        if not item or item.type ~= itemType then
+            print("[Skin][WARN] 装备失败：item 不存在或类型不符 id=" .. tostring(id) ..
+                " type=" .. tostring(skinType))
+            return false
+        end
+    end
+    local ctx = readAll(ps)
+    ctx[field] = id
+    writeAll(ps, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSkinState(gs, key, ctx)
+    return true
+end
+
 -- ===== 初始发放（首次登录 +1000 豆，每账号一次）=====
 local function ensureInit(ps, ctx)
     if num(ctx.InitGranted) == 1 then return false end
@@ -151,6 +203,7 @@ function EconomyServer.QueryEco(gs, ps, key)
         pcall(function() gs:CallClientFunctionMulticast("P10_AchievementUnlocked", key, v.id, v.itemId) end)
     end
     EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSkinState(gs, key, ctx)
     return ctx
 end
 

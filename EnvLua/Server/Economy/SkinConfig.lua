@@ -107,6 +107,9 @@ SkinConfig.ShopTotalCost = 14600
 -- 方块皮肤装扮界面：默认皮肤（Lv1 默认外观）展示图 key；
 -- 首张需先注册 + update preset，否则 AssetRef[该 key] 为 nil。
 SkinConfig.DefaultBlockSkinDressImageKey = "23_ImagePreset_181440923628549"
+-- 背景/头像默认外观示意图（与 Client 副本保持一致；服务端仅用于校验/读档，不参与局内换图）
+SkinConfig.DefaultBackgroundDressImageKey = "23_ImagePreset_181441388672421"
+SkinConfig.DefaultAvatarDressImageKey     = "23_ImagePreset_181442811470122"
 
 -- 棋盘图按档位序号索引（0=默认 1=银 2=冰 3=金 4=军事 5=赛博）；
 -- 需注册 + update preset 后 AssetRef[SkinConfig.BoardImageKeys[i]] 才可用。

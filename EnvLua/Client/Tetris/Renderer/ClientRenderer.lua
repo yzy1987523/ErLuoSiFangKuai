@@ -392,6 +392,24 @@ function ClientRenderer:_setModel(actor, ref)
     if comp then pcall(function() comp:SetStaticMesh(ref) end) end
 end
 
+-- [Skin] 应用方块皮肤：替换 1..8 号 cube 的 AssetRef 句柄，并让已落盘的方块下次 Update 强制换网格。
+function ClientRenderer:SetSkinModels(modelSet)
+    if type(modelSet) ~= "table" then return end
+    local changed = false
+    for t = 1, 8 do
+        local key = modelSet[t]
+        local ref = resolveRef(key)
+        if ref and self._colorMesh[t] ~= ref then
+            self._colorMesh[t] = ref
+            changed = true
+        end
+    end
+    if not changed then return end
+    -- _place 用 slot.modelRef 做差异检测；清空后下一帧按新模型重设（池内隐藏块也会被覆盖）
+    for _, slot in pairs(self._slots) do slot.modelRef = nil end
+    print("[Skin][Client] cube 模型已切换 renderer=" .. tostring(self._bgBoardIndex or "?"))
+end
+
 -- 由 {X=Pitch,Y=Yaw,Z=Roll}（度）构造 FRotator；nil/全 0 返回 nil（表示零旋转）。
 local function makeRot(rot)
     if type(rot) ~= "table" then return nil, "0_0_0" end

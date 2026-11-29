@@ -1937,4 +1937,133 @@ TetrisConfig.SoundSettings = {
     SfxText = ci("1_CreativeInstance_23643900218483727"),    -- 音效音量百分比文本
 }
 
+-- ===================== 换皮（四类皮肤实际生效配置） =====================
+-- 资源当前全部为【占位】：沿用已在活动工程 AssetRef 注册的 ImagePreset / CreativeAsset 键，
+-- 后续在 WOW Editor 注册真实资源 + update preset 后，只需替换本段的 key，玩法代码不用改。
+-- id=0 表示默认外观（未装备具名皮肤）。皮肤存档字段见 TetrisSaveConfig.Keys。
+TetrisConfig.Skin = {
+    Types = { "frame", "block", "background", "avatar" },
+    Labels = { frame = "棋盘", block = "方块", background = "背景", avatar = "头像" },
+    SaveFields = {
+        frame = "EquipFrame", block = "EquipBlock",
+        background = "EquipBackground", avatar = "EquipAvatar",
+    },
+
+    -- 1) 棋盘/配套框：3D 大框(front) + 3D 小框(小框) + 双方头像框 2D 图片控件
+    Frame = {
+        -- host._scene3d 中 actor 的缓存 key（按座位 1/2）
+        BigActorKeys   = { [1] = "bigframe_1",   [2] = "bigframe_2" },
+        SmallActorKeys = { [1] = "behind_1",     [2] = "behind_2" },
+        -- 组件名 / WidgetComponent 内图片子控件候选名
+        BigComponentNames   = { "front", "Front", "WidgetComponent" },
+        SmallComponentNames = { "小框", "WidgetComponent" },
+        ImageChildNames     = { "front", "小框", "Image", "Background", "Creative_CustomImage_C_5400" },
+        BoardIndexById      = { [9] = 2, [10] = 3, [11] = 4, [12] = 1, [13] = 5 },
+        -- 若目标是 StaticMesh 组件（而非 UMG 图片），按占位模型键换网格
+        ModelKeys = {
+            [0] = "50_CreativeAsset_108143357",
+            [9] = "50_CreativeAsset_111556137", [10] = "50_CreativeAsset_112738349",
+            [11] = "50_CreativeAsset_112784729", [12] = "50_CreativeAsset_112991521",
+            [13] = "50_CreativeAsset_114037719",
+        },
+        -- 棋盘框真实局内资源：3 组 × 6 张，索引 = 棋盘档位（0=默认，1~5 对应 5 套配套框）。
+        -- 装扮界面示意图仍用 SkinConfig.BoardImageKeys；这里只管局内大框/小框/头像框换图。
+        BigImageKeys = {
+            [0] = "23_ImagePreset_181444953981566", [1] = "23_ImagePreset_181445182295785",
+            [2] = "23_ImagePreset_181445174989376", [3] = "23_ImagePreset_181440972948048",
+            [4] = "23_ImagePreset_181441279764351", [5] = "23_ImagePreset_181441668272545",
+        },
+        HeadImageKeys = {
+            [0] = "23_ImagePreset_181443548420183", [1] = "23_ImagePreset_181442900549988",
+            [2] = "23_ImagePreset_181441450217006", [3] = "23_ImagePreset_181442167593104",
+            [4] = "23_ImagePreset_181442613317882", [5] = "23_ImagePreset_181444748065617",
+        },
+        SmallImageKeys = {
+            [0] = "23_ImagePreset_181443168595518", [1] = "23_ImagePreset_181442881555776",
+            [2] = "23_ImagePreset_181441017674729", [3] = "23_ImagePreset_181444196413116",
+            [4] = "23_ImagePreset_181443799080185", [5] = "23_ImagePreset_181442935781753",
+        },
+        -- 头像框图片控件（我方 / 对方）
+        HeadFrameWidgets = {
+            [1] = "1_CreativeInstance_23643898473480052",
+            [2] = "1_CreativeInstance_23643899249133052",
+        },
+    },
+
+    -- 2) 方块：换 7 个基础块组成 cube 的 StaticMesh（8=垃圾块沿用同组）
+    Block = {
+        ModelSets = {
+            [0] = {
+                [1] = "50_CreativeAsset_114280860", [2] = "50_CreativeAsset_114956395",
+                [3] = "50_CreativeAsset_116336317", [4] = "50_CreativeAsset_119832590",
+                [5] = "50_CreativeAsset_114505299", [6] = "50_CreativeAsset_115828003",
+                [7] = "50_CreativeAsset_110257472", [8] = "50_CreativeAsset_115324270",
+            },
+            -- 真实方块皮肤模型：每组 7 个对应 7 种常规方块；[8] 垃圾块沿用默认模型，不随皮肤变。
+            -- 皮肤 id 按 SkinConfig：6=冰块、47=果冻、7=金属、8=珠光。
+            [6] = {  -- 冰块方块皮肤
+                [1] = "50_CreativeAsset_111826221", [2] = "50_CreativeAsset_114827144",
+                [3] = "50_CreativeAsset_115474353", [4] = "50_CreativeAsset_115737732",
+                [5] = "50_CreativeAsset_115241120", [6] = "50_CreativeAsset_119234077",
+                [7] = "50_CreativeAsset_115865921", [8] = "50_CreativeAsset_115324270",
+            },
+            [47] = { -- 果冻方块皮肤
+                [1] = "50_CreativeAsset_113294100", [2] = "50_CreativeAsset_114600647",
+                [3] = "50_CreativeAsset_116343345", [4] = "50_CreativeAsset_116770869",
+                [5] = "50_CreativeAsset_115213954", [6] = "50_CreativeAsset_110330142",
+                [7] = "50_CreativeAsset_113971151", [8] = "50_CreativeAsset_115324270",
+            },
+            [7] = {  -- 金属方块皮肤
+                [1] = "50_CreativeAsset_110772877", [2] = "50_CreativeAsset_114759647",
+                [3] = "50_CreativeAsset_113056916", [4] = "50_CreativeAsset_117141156",
+                [5] = "50_CreativeAsset_114669705", [6] = "50_CreativeAsset_118091186",
+                [7] = "50_CreativeAsset_119303725", [8] = "50_CreativeAsset_115324270",
+            },
+            [8] = {  -- 珠光方块皮肤
+                [1] = "50_CreativeAsset_113348604", [2] = "50_CreativeAsset_115209604",
+                [3] = "50_CreativeAsset_111727680", [4] = "50_CreativeAsset_115284904",
+                [5] = "50_CreativeAsset_110132389", [6] = "50_CreativeAsset_110065709",
+                [7] = "50_CreativeAsset_116892800", [8] = "50_CreativeAsset_115324270",
+            },
+        },
+    },
+
+    -- 3) 背景：远景 Actor 换图。key 全部来自装扮界面 SkinConfig.Items 的 imageKey
+    --    （imageKeyOf 对 BACKGROUND 直接取 imageKey）。id=0 不配图 = 保持原有难度/Human 背景图。
+    Background = {
+        ImageKeys = {
+            [1]  = "23_ImagePreset_181444279304951",  -- 冰雪极光
+            [2]  = "23_ImagePreset_181442359562973",  -- 埃及金字塔
+            [3]  = "23_ImagePreset_181442818938122",  -- 罗马斗兽场
+            [4]  = "23_ImagePreset_181441476065260",  -- 巴黎铁塔
+            [5]  = "23_ImagePreset_181444113027090",  -- 宇宙星空
+            [41] = "23_ImagePreset_181441486236062",  -- 伦敦河岸
+            [42] = "23_ImagePreset_181443765781413",  -- 黄昏草原
+            [43] = "23_ImagePreset_181442570722005",  -- 落日海岸
+            [44] = "23_ImagePreset_181442805359318",  -- 暮色海桥
+            [45] = "23_ImagePreset_181440987487105",  -- 巴黎河畔
+            -- id=46 地中海露台：SkinConfig 本身未分配 imageKey，待编辑器注册后补
+        },
+    },
+
+    -- 4) 头像：HUD 头像 icon 换图。key 全部来自装扮界面 SkinConfig.Items 的 imageKey。
+    --    id=0 不配图 = 沿用服务端分配的 AvatarPresets 序号图；id=38~40 没有 imageKey 也不配图。
+    Avatar = {
+        ImageKeys = {
+            [14] = "23_ImagePreset_181442811470122", [15] = "23_ImagePreset_181444359491332",
+            [16] = "23_ImagePreset_181444273549598", [17] = "23_ImagePreset_181443152097162",
+            [18] = "23_ImagePreset_181443850662624", [19] = "23_ImagePreset_181442808150795",
+            [20] = "23_ImagePreset_181442847540177", [21] = "23_ImagePreset_181442633017061",
+            [22] = "23_ImagePreset_181441590796816", [23] = "23_ImagePreset_181443097179217",
+            [24] = "23_ImagePreset_181441517311736", [25] = "23_ImagePreset_181440998209269",
+            [26] = "23_ImagePreset_181443139916016", [27] = "23_ImagePreset_181443841685069",
+            [28] = "23_ImagePreset_181443941165436", [29] = "23_ImagePreset_181440980410653",
+            [30] = "23_ImagePreset_181441958246627", [31] = "23_ImagePreset_181444278435832",
+            [32] = "23_ImagePreset_181441976784455", [33] = "23_ImagePreset_181443907182649",
+            [34] = "23_ImagePreset_181444325144105", [35] = "23_ImagePreset_181444675294355",
+            [36] = "23_ImagePreset_181444702944081", [37] = "23_ImagePreset_181443130061981",
+        },
+    },
+}
+
 return TetrisConfig

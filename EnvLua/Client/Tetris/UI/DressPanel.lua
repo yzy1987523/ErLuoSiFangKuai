@@ -17,6 +17,7 @@ local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 local UnlockConfirmPanel = require("EnvLua.Client.Tetris.UI.UnlockConfirmPanel")
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
+local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
 
 local PANEL_KEY = "1_CreativeInstance_23643901112070395"   -- 旧场景预置 UI（回退用）
 local UMG_KEY = "52_UMGCanvasPreset_23643900957972139"     -- 动态 UMG 资源（主路径）
@@ -94,11 +95,18 @@ local I18N = {
 }
 -- Tab 类型 → SkinConfig 类型 key（SkinConfig.TypeItems 用中文键；棋盘对应配套框）
 local TYPE_TO_SKIN = { "配套框", "方块皮肤", "2D背景", "头像" }
+-- Tab 序号 → 服务端装备 RPC 类型名 / 反向映射（避免协议传中文）
+local TAB_TO_SKIN_TYPE = { "frame", "block", "background", "avatar" }
+local SKIN_TYPE_BY_ITEM_TYPE = {}
+for tab, itemType in ipairs(TYPE_TO_SKIN) do
+    SKIN_TYPE_BY_ITEM_TYPE[itemType] = TAB_TO_SKIN_TYPE[tab]
+end
 local function imageKeyOf(item)
     if not item then return nil end
     if item.dressImageKey and item.dressImageKey ~= "" then return item.dressImageKey end
     if item.boardImageKey and item.boardImageKey ~= "" then return item.boardImageKey end
-    return item.imageKey
+    if item.imageKey and item.imageKey ~= "" then return item.imageKey end
+    return nil
 end
 local function typeList(t)
     if not SkinConfig or not SkinConfig.TypeItems then return {} end
@@ -106,15 +114,25 @@ local function typeList(t)
     if type(map) ~= "table" then return {} end
     local out = {}
     -- 默认项置顶（索引 1 为初始装备，装备状态由 EQUIPPED_BY_TYPE 判定）：
-    -- 棋盘档 0 默认图 / 方块 Lv1 默认皮肤图。其余类型无默认项。
+    -- 四类开局各装备一个默认皮肤（id=0），展示图均为装扮界面示意图/已有资源。
     if t == 1 and SkinConfig.BoardImageKeys and SkinConfig.BoardImageKeys[0] then
-        out[1] = { id = -1, name = "默认棋盘", type = TYPE_TO_SKIN[t], source = "",
+        out[1] = { id = 0, name = "默认棋盘", type = TYPE_TO_SKIN[t], source = "",
                    imageKey = SkinConfig.BoardImageKeys[0], price = 0, isDefault = true }
     elseif t == 2 and SkinConfig.DefaultBlockSkinDressImageKey then
-        out[1] = { id = -2, name = "默认方块", type = TYPE_TO_SKIN[t], source = "",
+        out[1] = { id = 0, name = "默认方块", type = TYPE_TO_SKIN[t], source = "",
                    imageKey = SkinConfig.DefaultBlockSkinDressImageKey, price = 0, isDefault = true }
+    elseif t == 3 and SkinConfig.DefaultBackgroundDressImageKey then
+        out[1] = { id = 0, name = "默认背景", type = TYPE_TO_SKIN[t], source = "",
+                   imageKey = SkinConfig.DefaultBackgroundDressImageKey, price = 0, isDefault = true }
+    elseif t == 4 and SkinConfig.DefaultAvatarDressImageKey then
+        out[1] = { id = 0, name = "默认头像", type = TYPE_TO_SKIN[t], source = "",
+                   imageKey = SkinConfig.DefaultAvatarDressImageKey, price = 0, isDefault = true }
     end
-    for _, item in pairs(map) do out[#out + 1] = item end
+    for _, item in pairs(map) do
+        -- 没有对应展示图的皮肤不在装扮界面出现（当前：头像 38~40、背景 46）。
+        -- 签到/成长奖励走 TetrisSignInConfig / TetrisProgressConfig 独立配置，不受此过滤影响。
+        if imageKeyOf(item) then out[#out + 1] = item end
+    end
     if out[1] and out[1].isDefault then
         -- 默认项固定在首位，其余按 id 排序
         local defaultItem = out[1]
@@ -139,13 +157,15 @@ local function markUnlocked(item)
     if not item then return end
     UNLOCKED_ITEMS[unlockKey(item)] = true
 end
--- 初始化：每类首件（含棋盘/方块默认项）视为初始装备，换装后应显示「已解锁」
+-- 初始化：优先读服务端回传的存档镜像（Equip*），未回传时每类首件视为初始装备
 local function initEquippedDefaults()
     for t = 1, TYPE_COUNT do
         local list = typeList(t)
         local first = list[1]
-        if first and not EQUIPPED_BY_TYPE[first.type] then
-            EQUIPPED_BY_TYPE[first.type] = first.id
+        if first then
+            local saved = SkinUtil.GetEquipped(TAB_TO_SKIN_TYPE[t] or "")
+            local equippedId = (saved ~= nil) and saved or first.id
+            EQUIPPED_BY_TYPE[first.type] = equippedId
             markUnlocked(first)
         end
     end
@@ -164,6 +184,13 @@ local function equipItem(item)
     if not item then return end
     markUnlocked(item)
     EQUIPPED_BY_TYPE[item.type or ""] = item.id
+    -- [Skin] 通知 TetrisClient：本地立即生效 + 上报服务端权威写档/广播
+    local skinType = SKIN_TYPE_BY_ITEM_TYPE[item.type or ""]
+    print("[Skin][Dress] equipItem item=" .. tostring(item.id) .. " type=" .. tostring(item.type) ..
+        " skinType=" .. tostring(skinType) .. " onEquip=" .. type(optsRef.onEquip))
+    if skinType and type(optsRef.onEquip) == "function" then
+        optsRef.onEquip(skinType, item.id or 0)
+    end
 end
 
 -- ============ 工具 ============
