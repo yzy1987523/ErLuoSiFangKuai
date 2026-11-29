@@ -250,9 +250,8 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         if type(sfx) == "number" then self.audio:SetVolume("sfx", sfx) end
     end
     if self.ui and self.ui.RefreshSoundText then self.ui:RefreshSoundText() end
-    -- [P9] 存档已应用，放行准备界面关闭键（此时语言/音量已是存档值，或首次玩的默认值）
+    -- [P9] 存档已应用。关闭键显示统一由 OnRoundStart + 1s 定时触发，不在此处提前显示。
     self._settingsLoaded = true
-    self:_showPrepareCloseBtn("SettingsLoaded")
 end
 
 -- ===== 初始化（OnStart） =====
@@ -546,7 +545,7 @@ function TetrisClient:Init()
                 print("[DIAG][HelpUI] PlayerBorn 权威解析失败，用 @output 兜底（注意可能是对方玩家）")
                 selfRef:_applyLocalPs(bornPs, "PlayerBorn(@output兜底)")
             end
-            selfRef:_showPrepareCloseBtn("PlayerBorn")
+            -- 显示不再在此触发：统一由 OnRoundStart + 1s 定时显示（PlayerBorn 实测不触发，且避免早于落位）。
         end, self, nil, nil)
     end)
 end
@@ -649,6 +648,15 @@ function TetrisClient:_registerFlowButtons()
         self.ui.startPanelDynamic = dynamic
         self.ui:OnPrepareClosed()   -- 进入开始界面（BGM 由 ShowStart 内部的 onStartScreen 回调起播）
         if self.startPanel then self.startPanel:Show() end
+        -- 【时序修复】关闭空闲界面时玩家已入场、随机出生点站位稳定：通知服务端此刻才锁定「玩家↔seat」映射。
+        -- 替代原 BeginPlay+2s 的过渡站位判定，避免偶发把两位玩家的盘面/控制权判反。
+        pcall(function()
+            local gs = Game:GetGameState()
+            if gs then
+                gs:CallServerFunction("P7_LockBoardSeats")
+                print("[P7][Client] 关闭空闲界面 → 上报 P7_LockBoardSeats（锁定 seat）")
+            end
+        end)
     end)
     bind(U.BtnSkin, function() self:_openSkinPanel() end)   -- [SkinPanel] 装扮面板（动态加载 UMG）
     bind(D.OpenBtn, function()
@@ -1064,21 +1072,20 @@ function TetrisClient:OnRoundStart()
         self:_requestSettings(6)  -- [P9] 补发读档请求（Init 时服务端白名单可能尚未注册）
         self:_requestModeInfo(6)  -- [P7] 补发模式请求（服务端白名单可能晚于 Init 注册）
         -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（供存档流程语义用）。
-        -- 关闭键显示已不依赖此标志（见 _showPrepareCloseBtn），故这里的补发仅作冗余保障。
+        -- 关闭键显示统一由 OnRoundStart + 1s 定时触发，不受存档标志影响。
         self.host:AddTimerOnce(6.0, function()
             if not self._settingsLoaded then
                 print("[P9][Client] 存档回传超时，标记已加载（关闭键不受影响）")
                 self._settingsLoaded = true
-                self:_showPrepareCloseBtn("SettingsTimeout")
             end
         end)
-        -- 回合开始先显示一次（出生前的即时表现）；玩家出生后由 PlayerBorn 补发覆盖引擎重置。
-        self:_showPrepareCloseBtn("OnRoundStart")
-        -- 兜底：客户端若收不到 PlayerBorn VP 事件，用延迟重试在出生窗口内再补发几次。
-        -- screen 守卫确保玩家一旦点关闭进入后续界面就停止补发，不会在游戏中误显示。
-        local delays = { 1.0, 2.5, 4.0, 6.0, 8.0 }
-        for _, d in ipairs(delays) do
-            self.host:AddTimerOnce(d, function() self:_showPrepareCloseBtn("retry@" .. tostring(d)) end)
+        -- 【2026-11-29 固定延迟 1 秒起显示 + 保底补发】不早于 1s（避免早于玩家落位），
+        -- 后续几次补发对抗「引擎在玩家出生时把 CustomUI 重置回隐藏」；全走 screen 守卫，玩家一点关闭即停。
+        local closeDelays = { 1.0, 1.6, 2.4, 3.5, 5.0 }
+        for _, d in ipairs(closeDelays) do
+            self.host:AddTimerOnce(d, function()
+                self:_showPrepareCloseBtn("delay" .. tostring(d))
+            end)
         end
         -- 玩家点关闭按钮 → OnPrepareClosed → ShowStart 隐藏 HelpUI 并显示开始界面。
         self.phase = "prepare"

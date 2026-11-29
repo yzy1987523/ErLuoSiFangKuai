@@ -658,6 +658,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P7_HideMasks")          -- [P7] 选完技能后隐藏 Mask 场景对象（ServerOnly）
         self:RegisterServerFunction("P7_RequestPlayerInfo")  -- [P7] 请求玩家名字+头像序号（服务端分配）
         self:RegisterServerFunction("P7_RequestBoardTransform") -- [P7] 请求盘面基底（出生点几何，ServerOnly 计算）
+        self:RegisterServerFunction("P7_LockBoardSeats")   -- [P7] 关闭空闲界面时锁定玩家↔seat 映射（站位此刻可靠）
         self:RegisterServerFunction("Auth_Piece")            -- [P8] 客户端上报每块(type,rot,x,y)，服务端重放权威分数
         self:RegisterServerFunction("Auth_TopOut")           -- [P8] 客户端显式上报顶出，服务端据此权威判 over
         self:RegisterServerFunction("P7_ScorePopup")         -- [飘字] 客户端消行当帧上报 rows/delta，服务端按 key→seat 弹飘字
@@ -818,9 +819,15 @@ function ClassicGameState:StartAI()
 end
 
 -- ===== P7：盘面基底下发（按出生点计算，扁平 13 标量，避免嵌套 table 跨端风险）=====
--- seat0 = SpawnPointKey（playerKey 较小者用），seat1 = SpawnPointKey2（较大者用；单人时该值为 0，客户端当 AI 盘）。
--- 出生点装置晚注入时 0.5s 重试最多 10 次；几何只算一次并缓存，playerKey 每次重读（玩家可能晚进入）。
-function ClassicGameState:BroadcastBoardTransform()
+-- seat0 = SpawnPointKey 前方盘，seat1 = SpawnPointKey2 前方盘；单人时另一 seat 的 playerKey=0（客户端当 AI 盘）。
+-- 出生点装置晚注入时 0.5s 重试最多 10 次；几何只算一次并缓存。
+-- 【时序修复 2026-11-29】几何准备与 seat 映射计算解耦：
+--   早期 BeginPlay+2s 仅准备几何/3D 场景（recomputeSeats 省略），不按站位算 seat——
+--   此时玩家随机出生点可能仍在出生/传送途中，站位是过渡值，会偶发把「玩家↔盘面」映射判反（表现为互换盘面/控制权错配）。
+--   seat 映射推迟到「关闭空闲界面」(P7_LockBoardSeats) 或 Battle 请求(P7_RequestBoardTransform) 时算，
+--   这两个时机玩家已落位、站位可靠，且一次性锁定供后续 hold/next/特效/权威盘共用。
+-- @param recomputeSeats boolean|nil true=此刻站位可靠，重新按站位计算并广播 seat；nil=仅准备几何，不算 seat/不下发
+function ClassicGameState:BroadcastBoardTransform(recomputeSeats)
     local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
     if not okCfg or type(C) ~= "table" then return end
     local so = C.SceneObjects or {}
@@ -834,7 +841,7 @@ function ClassicGameState:BroadcastBoardTransform()
             self._boardRetry = (self._boardRetry or 0) + 1
             if self._boardRetry <= 10 then
                 print("[P7][Server/GS] 出生点尚未就绪，盘面基底重试 " .. tostring(self._boardRetry) .. "/10")
-                self:AddTimerOnce(0.5, function() self:BroadcastBoardTransform() end)
+                self:AddTimerOnce(0.5, function() self:BroadcastBoardTransform(recomputeSeats) end)
             else
                 print("[P7][Server/GS] 出生点持续不可用，放弃盘面基底下发（客户端用占位基底兜底）")
             end
@@ -863,6 +870,13 @@ function ClassicGameState:BroadcastBoardTransform()
         end)
     end
     local o0, r0, o1, r1 = g.o0, g.r0, g.o1, g.r1
+
+    -- 【时序修复】几何已就绪但这是早期调用（BeginPlay+2s）→ 站位未稳，只建场景不锁 seat。
+    -- 真正算 seat 交给 P7_LockBoardSeats（客户端关闭空闲界面时上报）或 P7_RequestBoardTransform（Battle 请求时）。
+    if not recomputeSeats then
+        print("[P7][Server/GS] 几何就绪，早期不锁 seat（等待关闭空闲界面的可靠时机）")
+        return
+    end
 
     -- 按「玩家实际站位离哪个出生点近」分配 seat（playerKey 大小与出生点无必然关系，不能按 key 排序猜）。
     -- pawns 为 LuaArray（:Num()/:Get(i) 0 基）；pawn:GetPlayerState() 取 key；K2_GetActorLocation 厘米→米。
@@ -978,8 +992,17 @@ function ClassicGameState:P7_RequestModeInfo()
 end
 
 -- [P7] 客户端兜底请求（开局广播丢包/晚到时重发缓存）
+-- 【时序修复】此请求发生在 Battle:Start（进战斗时玩家早已落位），站位可靠 → 传 true 计算并锁定 seat。
 function ClassicGameState:P7_RequestBoardTransform()
-    self:BroadcastBoardTransform()
+    self:BroadcastBoardTransform(true)
+end
+
+-- [P7 时序修复] 客户端「关闭空闲界面」时上报：此刻玩家已入场且随机出生点站位稳定，
+-- 在此计算并锁定「玩家↔seat」映射，替代原 BeginPlay+2s 的过渡站位判定（偶发互换盘面根因）。
+-- 与 P7_RequestBoardTransform 共用一套计算，重复调用会重算，但两者都在可靠时机、结果一致。
+function ClassicGameState:P7_LockBoardSeats()
+    print("[P7][Server/GS] P7_LockBoardSeats 收到（关闭空闲界面，锁定 seat）")
+    self:BroadcastBoardTransform(true)
 end
 
 -- [BigFrame3D] 客户端上报自己盘的 hold/next/backlight，服务端灌对应盘的 3D 大框。
