@@ -1535,8 +1535,8 @@ TetrisConfig.AvatarUI = {
         "23_ImagePreset_181442334583358",
         "23_ImagePreset_181441512885511",
     },
-    -- [BO3] 头像框上方胜利标记（各2个，默认黑色，胜1局点亮第1个、胜2局点亮第2个）。
-    -- 索引 1/2 对应第1/第2胜；颜色黑={0,0,0} 白={1,1,1}，CustomUIAPI.SetImageWidgetColor。
+    -- [BO3] 头像框上方胜利标记（各2个，默认透明，胜1局点亮第1个、胜2局点亮第2个）。
+    -- 索引 1/2 对应第1/第2胜；未获=透明(SetWidgetImageOpacity 0)、已获=白色(颜色1,1,1 + 透明度1)。
     WinMarks = {
         Self = {
             ci("1_CreativeInstance_23643899327801627"),  -- win_1_0 我方第1胜

@@ -157,7 +157,7 @@ function ClientUI:Image(id, key)
     end)
 end
 
--- [BO3] 图片控件染色（黑/白胜利标记用）：Color=FVector，传 {0,0,0}=黑 / {1,1,1}=白。
+-- [BO3] 图片控件染色：Color=FVector，传 {1,1,1}=白。
 function ClientUI:ImageColor(id, rgb)
     if not id or type(rgb) ~= "table" then return end
     local ok, color = pcall(function()
@@ -169,17 +169,26 @@ function ClientUI:ImageColor(id, rgb)
     end)
 end
 
--- [BO3] 按双方胜局数刷新头像框上方胜利标记：黑=未获、白=已获，按顺序点亮。
+-- [BO3] 按双方胜局数刷新头像框上方胜利标记：未获=透明、已获=白色，按顺序点亮。
+-- 颜色只有 RGB 无 alpha，故透明用 SetWidgetImageOpacity（ClientUI:Opacity）实现。
 -- myWins/oppWins 0~2；标记数组 [1]/[2] 对应第1/第2胜。
 function ClientUI:SetWinMarks(myWins, oppWins)
     local A = Config.AvatarUI or {}
     local M = A.WinMarks or {}
-    local white, black = { 1, 1, 1 }, { 0, 0, 0 }
-    for i = 1, 2 do
-        self:ImageColor((M.Self or {})[i], (myWins or 0) >= i and white or black)
-        self:ImageColor((M.Opp or {})[i], (oppWins or 0) >= i and white or black)
+    local white = { 1, 1, 1 }
+    local function apply(list, wins)
+        for i = 1, 2 do
+            local id = (list or {})[i]
+            if id then
+                local lit = (wins or 0) >= i
+                self:ImageColor(id, white)   -- 点亮为白色；未点亮图透明，颜色不影响
+                self:Opacity(id, lit and 1.0 or 0.0)
+            end
+        end
     end
-    print("[ClientUI][WinMark] my=" .. tostring(myWins) .. " opp=" .. tostring(oppWins))
+    apply(M.Self, myWins)
+    apply(M.Opp, oppWins)
+    print("[ClientUI][WinMark] my=" .. tostring(myWins) .. " opp=" .. tostring(oppWins) .. " (未获=透明)")
 end
 
 -- 按钮换图专用：按钮控件必须用 SetButtonNormalImage / SetButtonPressedImage；
