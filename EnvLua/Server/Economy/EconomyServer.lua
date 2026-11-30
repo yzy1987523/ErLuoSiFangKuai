@@ -125,9 +125,41 @@ function EconomyServer.ReadSkinIds(ps)
     return ctx.EquipFrame or 0, ctx.EquipBlock or 0, ctx.EquipBackground or 0, ctx.EquipAvatar or 0
 end
 
+-- C→S P10_UnlockByBeans：欢乐豆直解锁（无商店系统）。服务端校验价格/余额，扣豆 + 写 OwnedItems + 回传全量快照。
+function EconomyServer.UnlockByBeans(gs, ps, key, itemId)
+    local id = math.floor(num(itemId))
+    if id <= 0 then return false end
+    local item = SkinConfig.Get(id)
+    local S = SkinConfig.Source or {}
+    if not item or item.source ~= S.BEANS or num(item.price) <= 0 then
+        print("[Eco][WARN] 欢乐豆解锁失败：item 非法 id=" .. tostring(id) ..
+              " source=" .. tostring(item and item.source) .. " price=" .. tostring(item and item.price))
+        return false
+    end
+    local ctx = readAll(ps)
+    local owned = parseIds(ctx.OwnedItems)
+    if owned[id] then
+        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        return true
+    end
+    local price = num(item.price)
+    if num(ctx.Beans) < price then
+        print("[Eco][WARN] 欢乐豆余额不足 id=" .. tostring(id) .. " price=" .. tostring(price) ..
+              " beans=" .. tostring(ctx.Beans))
+        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        return false
+    end
+    ctx.Beans = num(ctx.Beans) - price
+    ctx.OwnedItems = addId(ctx.OwnedItems, id)
+    writeAll(ps, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    print("[Eco][Unlock] 欢乐豆直解锁成功 key=" .. tostring(key) .. " id=" .. tostring(id) ..
+          " price=" .. tostring(price) .. " beans=" .. tostring(ctx.Beans))
+    return true
+end
+
 -- C→S P10_EquipSkin：服务端校验类型/合法性后写档 + 回传全量快照 + 广播给所有客户端。
--- 说明：商店购买目前仍走客户端本地解锁（无购买 RPC），此处只校验 item 合法与类型匹配，
---       不拦截 OwnedItems，避免现有装扮流程被卡住；真实购买权威接入后可在此加归属校验。
+-- 解锁统一由签到/升级/成就/欢乐豆直解锁写入 OwnedItems；装备只校验 item 类型合法。
 function EconomyServer.EquipSkin(gs, ps, key, skinType, itemId)
     local field = SkinUtil.SaveFields[skinType]
     local itemType = SKIN_TYPE_TO_ITEM_TYPE[skinType]

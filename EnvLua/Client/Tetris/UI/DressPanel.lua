@@ -3,7 +3,7 @@
 -- 面板：AssetRef["52_UMGCanvasPreset_23643900957972139"]，
 --       WoWUIMgr:ClientLoadUMGResAsync 本地加载 → panelWidget:GetWidgetFromName("zbpanel_*")
 -- 写控件：子控件对象方法 SetVisible/SetTextContent/SetImageContent/SetButtonNormalImage/SetSize
--- 数据：EnvLua.Client.Tetris.Data.SkinConfig（47 件皮肤）；装备/解锁状态暂用占位
+-- 数据：EnvLua.Client.Tetris.Data.SkinConfig（47 件皮肤）；默认项外按 OwnedItems 判定解锁
 -- 层级：UILayers "Panel"（与声音/多语言/排行榜同层）
 -- 回退：资源未注册时回退旧场景预置 UI（CreativeInstance[PANEL_KEY] + GetUIObjectByUUID）
 local DressPanel = {}
@@ -198,8 +198,12 @@ local function getItemState(item, listIdx)
     if not item then return "locked" end
     local typeKey = item.type or ""
     if EQUIPPED_BY_TYPE[typeKey] == item.id then return "equipped" end
+    -- 默认项（id=0）恒可用；其余皮肤一律先锁定，只有真实解锁记录才放行。
+    if (item.id or 0) == 0 then return "unlocked" end
     if UNLOCKED_ITEMS[unlockKey(item)] then return "unlocked" end
-    if item.source and item.source ~= "商店" then return "unlocked" end
+    -- 服务端已在签到/升级/成就/欢乐豆直解锁时把 item.id 写入 OwnedItems。
+    local owned = SaveConfig.ParseIds(SaveConfig.Get("OwnedItems"))
+    if owned[item.id or 0] then return "unlocked" end
     return "locked"
 end
 
@@ -464,14 +468,21 @@ local function bindAll()
                 getBeans = function() return SaveConfig.GetBeans() end,
                 onConfirm = function(item)
                     local price = tonumber(item and item.price) or 0
+                    if type(optsRef.onUnlockByBeans) == "function" then
+                        -- 服务端权威：扣豆 + 写 OwnedItems + 回传快照后自动刷新面板
+                        optsRef.onUnlockByBeans(item)
+                        print("[Dress] 欢乐豆解锁请求已提交 id=" .. tostring(item and item.id) ..
+                              " price=" .. tostring(price))
+                        return
+                    end
+                    -- 无服务端链路时的本地镜像回退（仅用于离线调试）
                     if not SaveConfig.SpendBeans(price) then
                         print("[Dress] 余额不足，解锁失败 id=" .. tostring(item and item.id))
                         return
                     end
-                    print("[Dress] 确认解锁 id=" .. tostring(item and item.id) .. " price=" .. tostring(price) ..
+                    print("[Dress] 本地镜像解锁 id=" .. tostring(item and item.id) .. " price=" .. tostring(price) ..
                           " 余额=" .. tostring(SaveConfig.GetBeans()))
-                    -- TODO: 真实扣豆/写存档需服务端 CustomSaveAPI，当前为客户端镜像
-                    markUnlocked(item)   -- 解锁后先显示「已解锁」，玩家再点「装备」才穿上
+                    markUnlocked(item)
                     refresh()
                     if optsRef.onBeansChanged then optsRef.onBeansChanged() end
                 end,
@@ -638,6 +649,11 @@ end
 
 function DressPanel.IsOpen()
     return opened
+end
+
+-- 服务端经济快照回传后由 TetrisClient 调用，解锁/扣豆即时反映到面板
+function DressPanel.Refresh()
+    if opened then refresh() end
 end
 
 return DressPanel

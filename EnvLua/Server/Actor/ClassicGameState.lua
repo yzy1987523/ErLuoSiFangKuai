@@ -675,6 +675,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P10_SignIn")            -- [Eco] 七日签到
         self:RegisterServerFunction("P10_ClaimAchievement")  -- [Eco] 领取成就奖励
         self:RegisterServerFunction("P10_ClaimLevel")        -- [Eco] 领取等级奖励
+        self:RegisterServerFunction("P10_UnlockByBeans")     -- [Eco] 欢乐豆直解锁皮肤
         self:RegisterServerFunction("P10_SaveSkin")          -- [Skin] 换皮字段批量落盘（不校验/不广播）
         self:RegisterServerFunction("P5_ReportMatchStats")   -- [Eco] 最终结算上报本场统计（无技能胜/四消）
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
@@ -1525,6 +1526,13 @@ function ClassicGameState:P10_ClaimLevel(key, lv)
     local ps = findPlayerStateByKey(key)
     if not ps then return end
     pcall(EconomyServer.ClaimLevel, self, ps, key, lv)
+end
+
+function ClassicGameState:P10_UnlockByBeans(key, itemId)
+    if not EconomyServer then return end
+    local ps = findPlayerStateByKey(key)
+    if not ps then return end
+    pcall(EconomyServer.UnlockByBeans, self, ps, key, itemId)
 end
 
 -- ===== P5：排行榜读取（GetTopN → S2C 回传）=====

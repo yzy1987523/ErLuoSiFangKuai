@@ -292,6 +292,7 @@ function TetrisClient:OnEcoUpdate(snap)
             SaveConfig.Get("AchClaimed"), SaveConfig.Get("LevClaimed"))
     end
     if self.ui and self.ui.RefreshBeans then self.ui:RefreshBeans() end
+    if DressPanel and DressPanel.Refresh then DressPanel.Refresh() end  -- 解锁/扣豆后即时刷新装扮面板
     -- [Skin] 快照中含 Equip* 字段：同步到换皮状态并本地落地一次（服务端广播迟到时的兜底）
     SkinApplyClient.SetState(self.selfKey,
         SkinUtil.GetEquipped("frame"), SkinUtil.GetEquipped("block"),
@@ -388,6 +389,15 @@ function TetrisClient:_requestClaimLevel(lv)
     if not okGs or not gs then return end
     pcall(function() gs:CallServerFunction("P10_ClaimLevel", self.selfKey, lv) end)
     print("[Eco][Client] 领取等级请求已发 key=" .. tostring(self.selfKey) .. " lv=" .. tostring(lv))
+end
+
+-- [Eco] 欢乐豆直解锁皮肤：服务端权威扣豆 + 写 OwnedItems
+function TetrisClient:_requestUnlockByBeans(item)
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then return end
+    local itemId = tonumber(item and item.id) or 0
+    pcall(function() gs:CallServerFunction("P10_UnlockByBeans", self.selfKey or 0, itemId) end)
+    print("[Eco][Client] 欢乐豆解锁请求已发 key=" .. tostring(self.selfKey) .. " id=" .. tostring(itemId))
 end
 
 -- ===== 初始化（OnStart） =====
@@ -762,6 +772,9 @@ function TetrisClient:_openSkinPanel()
         end,
         onEquip = function(skinType, itemId)
             self:EquipSkin(skinType, itemId)
+        end,
+        onUnlockByBeans = function(item)
+            self:_requestUnlockByBeans(item)
         end,
         onClose = function()
             self:_flushSkinSave()
