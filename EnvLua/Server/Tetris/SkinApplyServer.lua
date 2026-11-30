@@ -199,7 +199,8 @@ function SkinApplyServer.Apply(gs)
                     gs:RefreshBackgroundOpponentImages()
                 end
             end)
-        else
+        elseif (Config.BackgroundWidget or {}).SpawnMode == "Server" then
+            -- Client 模式：背景由客户端生成+灌图，服务端不再触碰共享 Actor
             local bgActor = gs._bgWidgets and gs._bgWidgets[boardIndex]
             local bgRef = SkinUtil.Ref(SkinUtil.ImageKey("background", bgId))
             if bgActor and bgRef then

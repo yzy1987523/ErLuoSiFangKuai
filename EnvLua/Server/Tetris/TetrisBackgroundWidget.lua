@@ -113,6 +113,8 @@ end
 function TetrisBackgroundWidget.Spawn(spawnPointKey, boardIndex)
     local cfg = TetrisConfig.BackgroundWidget
     if not (cfg and cfg.Enabled) then return nil end
+    -- [SpawnMode] Client 模式：服务端不生成背景 Actor（避免与客户端重复生成）
+    if cfg.SpawnMode ~= "Server" then return nil end
     local ok, pos, rot, reason = TetrisBackgroundWidget.ComputeTransform(spawnPointKey, boardIndex)
     if not ok then
         print(string.format("[Tetris][BGWidget][WARN] 生成跳过(基于出生点): %s | key=%s index=%s",

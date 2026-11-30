@@ -25,6 +25,7 @@ local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")
 local EconomyConfig = require("EnvLua.Common.Tetris.EconomyConfig")
 local SkinApplyClient = require("EnvLua.Client.Tetris.SkinApplyClient")
 local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
+local ClientRenderer = require("EnvLua.Client.Tetris.Renderer.ClientRenderer")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
@@ -298,7 +299,7 @@ function TetrisClient:OnEcoUpdate(snap)
     self:ApplySkin()
 end
 
--- [Skin] 装备皮肤：立即本地落地 + 上报服务端权威写档/广播
+-- [Skin] 装备皮肤：只写本地存档镜像 + 本地立即生效；落盘走关闭面板/回合结束的批量存档
 function TetrisClient:EquipSkin(skinType, itemId)
     print("[Skin][Client] EquipSkin 进入 skinType=" .. tostring(skinType) .. " id=" .. tostring(itemId) ..
         " selfKey=" .. tostring(self.selfKey))
@@ -308,13 +309,36 @@ function TetrisClient:EquipSkin(skinType, itemId)
     end
     local id = SkinUtil.NormalizeId(itemId)
     SkinUtil.SetEquipped(skinType, id)
+    local f = SkinUtil.GetEquipped("frame")
+    local b = SkinUtil.GetEquipped("block")
+    local bg = SkinUtil.GetEquipped("background")
+    local av = SkinUtil.GetEquipped("avatar")
+    SkinApplyClient.SetState(self.selfKey, f, b, bg, av, self.selfKey)
     self:ApplySkin()
-    local okGs, gs = pcall(function() return Game:GetGameState() end)
-    if okGs and gs then
-        pcall(function() gs:CallServerFunction("P10_EquipSkin", self.selfKey or 0, skinType, id) end)
-    end
-    print("[Skin][Client] 装备上报 type=" .. tostring(skinType) .. " id=" .. tostring(id))
+    self._skinSaveDirty = true
+    print("[Skin][Client] 本地已装备 type=" .. tostring(skinType) .. " id=" .. tostring(id) .. "（待存档）")
     return true
+end
+
+-- [Skin] 统一的换皮落盘时机：装扮面板关闭 / 回合结束调用；不做校验广播，只写 4 个存档字段。
+function TetrisClient:_flushSkinSave()
+    if not self._skinSaveDirty then return end
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then return end
+    local f = SkinUtil.GetEquipped("frame")
+    local b = SkinUtil.GetEquipped("block")
+    local bg = SkinUtil.GetEquipped("background")
+    local av = SkinUtil.GetEquipped("avatar")
+    local ok, sent = pcall(function()
+        return gs:CallServerFunction("P10_SaveSkin", self.selfKey or 0, f, b, bg, av)
+    end)
+    if ok and sent then
+        self._skinSaveDirty = false
+        print("[Skin][Client] 换皮存档已提交 frame=" .. tostring(f) .. " block=" .. tostring(b) ..
+            " bg=" .. tostring(bg) .. " avatar=" .. tostring(av))
+    else
+        print("[Skin][Client][WARN] 换皮存档提交失败 ok=" .. tostring(ok) .. " sent=" .. tostring(sent))
+    end
 end
 
 -- [Skin] 统一落地入口（2D 头像框/头像 + 双盘 cube 模型）
@@ -738,6 +762,9 @@ function TetrisClient:_openSkinPanel()
         onEquip = function(skinType, itemId)
             self:EquipSkin(skinType, itemId)
         end,
+        onClose = function()
+            self:_flushSkinSave()
+        end,
     })
 end
 
@@ -957,8 +984,24 @@ function TetrisClient:OnBetDone(gen, finalBet)
     end)
 end
 
+-- [BG/Skin] 技能选择阶段一次性决定背景图（此时装备状态已到）：
+--   暂时完全不走难度图：无论默认装备还是具名皮肤，一律取皮肤图（默认 id=0 也有配置图）。
+-- 结果注入 ClientRenderer，挂件生成后首帧直接灌，避免战斗期时序竞争。
+function TetrisClient:_prepareBackgroundFromSkin()
+    local mine = SkinApplyClient.Get(self.selfKey)
+    if not mine then
+        mine = { background = SaveConfig.Get("EquipBackground") or 0 }
+    end
+    local bgId = SkinUtil.NormalizeId(mine.background)
+    local finalKey = SkinUtil.ImageKey("background", bgId)
+    ClientRenderer.SetBackgroundPlannedKey(finalKey)
+    print("[BG][Plan] 技能阶段决策 selfKey=" .. tostring(self.selfKey) ..
+        " bgId=" .. tostring(bgId) .. " finalKey=" .. tostring(finalKey))
+end
+
 -- 押注完成后 / 单人跳过 AI 后的技能选择入口（动态面板优先）
 function TetrisClient:_enterSkillSelect()
+    self:_prepareBackgroundFromSkin()
     if self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
         local picked = self.skillSelectPanel:DrawSkills()
         if self.ui then self.ui.selectedSkills = picked end
@@ -993,6 +1036,8 @@ function TetrisClient:_onDifficulty(name)
           " aiVisible=" .. tostring(self.aiPanel and self.aiPanel.visible) ..
           " skillDynamic=" .. tostring(self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel()))
     if self.aiPanel and self.aiPanel.visible then self.aiPanel:Hide() end
+    -- [BG/Skin] 单人选完 AI 即进入技能面板（不走 _enterSkillSelect），此处定背景图
+    self:_prepareBackgroundFromSkin()
     if self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
         -- 动态技能面板：只隐藏旧 AI 预置面板，不调 OnDifficultyChosen（它会显示旧技能面板）
         local A = Config.AI or {}
@@ -1157,6 +1202,13 @@ function TetrisClient:_startBattle()
     end
     -- [Skin] 双盘 renderer 已建好，立即套用方块皮肤（对手 key 可能还未到，到时 OnPlayerInfo 再补）
     self:ApplySkin()
+    -- [BG/Skin] 挂件在 OnBoardTransform 里生成；生成后只补一次重刷（图键已在技能阶段定好）
+    self.battle.onBackgroundReady = function()
+        pcall(function()
+            if selfRef.battle.localRenderer then selfRef.battle.localRenderer:RefreshBackgroundImage() end
+            if selfRef.battle.oppRenderer then selfRef.battle.oppRenderer:RefreshBackgroundImage() end
+        end)
+    end
 
     -- 音效：开局确认（切曲）。真人对战不经 AI 难度面板、aiQuality 为空，固定用 Normal 避免误切 Hard
     if self.audio then
@@ -1304,6 +1356,7 @@ end
 
 function TetrisClient:OnRoundEnd()
     self.phase = "over"
+    self:_flushSkinSave()
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
     if self.audio then self.audio:StopBGM() end
 end

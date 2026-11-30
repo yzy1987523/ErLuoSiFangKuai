@@ -1,6 +1,6 @@
--- SkinApplyClient：客户端换皮落地（方块 cube 模型 / 双方头像框 / 双方头像）
--- 3D 大框 front、小框、远景背景是服务端生成的共享 Actor，由 SkinApplyServer 负责；
--- 本模块只处理客户端本地可控的部分。
+-- SkinApplyClient：客户端换皮落地（方块 cube 模型 / 双方头像框 / 双方头像 / 远景背景）
+-- 3D 大框 front、小框仍是服务端生成的共享 Actor，由 SkinApplyServer 负责；
+-- 远景背景改客户端生成（SpawnMode="Client"），本模块直接给 renderer 灌背景皮肤图。
 -- 状态来源：服务端 P10_SkinState(key, frame, block, bg, avatar) 广播，按 playerKey 存储。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
@@ -56,7 +56,8 @@ end
 function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer)
     local SK = Config.Skin or {}
     if selfKey ~= nil then lastSelfKey = tonumber(selfKey) or 0 end
-    local mine = SkinApplyClient.Self()
+    -- 直接用本次传入的 selfKey 取自己状态，避免 lastSelfKey 被开局前的 Apply(ui,nil,...) 覆盖成 0
+    local mine = state[tonumber(selfKey) or 0] or SkinApplyClient.Self()
     local theirs = state[tonumber(oppKey) or 0]   -- nil=AI/未-known → 保持默认外观
 
     -- 1) 双方头像框（棋盘皮肤）：0=默认图也照写，防止换回默认时残留上一套
@@ -84,6 +85,9 @@ function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer)
     if oppRenderer and theirs then
         pcall(function() oppRenderer:SetSkinModels(SkinUtil.ModelSet(theirs.block)) end)
     end
+
+    -- 4) 远景背景：图键统一在技能选择阶段由 TetrisClient:_prepareBackgroundFromSkin 定好
+    --    （BG_PLANNED_KEY），这里不再改背景，避免战斗期时序竞争覆盖。
 end
 
 return SkinApplyClient

@@ -22,10 +22,15 @@ local BG_UMG_KEY = "51_UMGPreset_CustomAsset-3-408-b5541cbcd76165b496f8b42fcc560
 -- 远景背景挂件的难度图键（由 battle 在进入对局时注入：单人=Easy/Normal/Hard，双人=Human）
 local BG_IMAGE_KEY = "Human"
 
--- 【客户端背景生成硬开关】官方确认客户端 3D UI 有 bug（GetUserWidgetObject/GetWidget 实测恒 nil，
--- 灌图失败），当前背景一律走服务端。此开关与配置解耦，避免配置未同步时双端重复生成。
--- 后期官方修复后改 true 启用客户端生成链路（下方完整代码已保留）。
-local ENABLE_CLIENT_BG_SPAWN = false
+-- 技能选择阶段定好的最终背景图 key（皮肤图 / 难度图）；nil = 尚未定，走旧逻辑兜底
+local BG_PLANNED_KEY = nil
+
+-- 【客户端背景生成开关】改读 Config.BackgroundWidget.SpawnMode == "Client"。
+-- 与服务端 TetrisBackgroundWidget.Spawn 的 SpawnMode 闸互斥，保证同一局只有一端生成。
+local function clientBgSpawnEnabled()
+    local cfg = Config.BackgroundWidget
+    return type(cfg) == "table" and cfg.Enabled and cfg.SpawnMode == "Client"
+end
 
 -- AssetRef 是编辑器注入的全局表（见 Preset/AssetRef.lua），查询用 key 得到资源句柄。
 local function resolveRef(key)
@@ -184,7 +189,7 @@ end
 
 -- 生成远景背景 3D UI 挂件（幂等：每 renderer 只建一个）。boardIndex 1/2 决定旋转偏置。
 function ClientRenderer:EnsureBackgroundWidget(boardIndex)
-    if not ENABLE_CLIENT_BG_SPAWN then return end  -- 背景一律走服务端（官方确认客户端 3D UI 有 bug）
+    if not clientBgSpawnEnabled() then return end  -- SpawnMode ~= "Client" 时由服务端生成
     local cfg = Config.BackgroundWidget
     if not (cfg and cfg.Enabled) then return end
     if self._bgWidget then return end
@@ -221,11 +226,9 @@ function ClientRenderer:EnsureBackgroundWidget(boardIndex)
         pcall(function() actor:SetActorScale3D(scaleVec) end)
         pcall(function() if actor.SetActorEnableCollision then actor:SetActorEnableCollision(false) end end)
         pcall(function() if actor.SetActorHiddenInGame then actor:SetActorHiddenInGame(false) end end)
-        -- 【客户端生成完整链路 —— 保留供后期官方修复后启用】
-        -- 当前官方确认客户端 3D UI 显示有 bug 未修复，SpawnMode="Server" 故此段不执行；
-        -- 后期把 SpawnMode 改 "Client" 即走这里：SetWidget 挂 UMG + 关 billboard + 灌难度图。
-        -- 注意：实跑发现客户端 wc:GetUserWidgetObject() 恒 nil（即便 SetWidget ok），
-        -- 官方修复前无法灌图；修复后需复验此处 uw 获取，必要时试 GetUserWidgetObject(pawn)。
+        -- 【客户端生成链路】SpawnMode="Client" 时走这里：挂 UMG + 关 billboard + 延时灌图。
+        -- 官方声明：客户端 GetUserWidgetObject(PlayerCharacter) 的参数被忽略、返回本地玩家 widget；
+        -- 若 UMG 尚未加载会返回 nil，_tryPaintBackgroundWidget 有 12 次 ×1s 重试。
         local selfRef, actorRef, idxRef = self, actor, boardIndex
         local wc = nil
         pcall(function() wc = actorRef:GetComponentByName("WidgetComponent") end)
@@ -635,6 +638,24 @@ function ClientRenderer.SetBackgroundImageKey(key)
     if type(key) == "string" and key ~= "" then BG_IMAGE_KEY = key end
 end
 
+-- [Skin] 设背景皮肤图 key（nil = 无皮肤，回退难度图）。按 renderer 实例存，双盘可各自不同。
+function ClientRenderer:SetBackgroundSkinKey(key)
+    self._bgSkinKey = (type(key) == "string" and key ~= "") and key or nil
+end
+
+-- [BG/Skin] 技能选择阶段一次性定好最终背景图 key（皮肤优先，否则难度图）。
+-- 设到模块级 BG_PLANNED_KEY，挂件生成后首帧灌图直接用，避免时序竞争。
+function ClientRenderer.SetBackgroundPlannedKey(key)
+    BG_PLANNED_KEY = (type(key) == "string" and key ~= "") and key or nil
+    print("[BG] 技能选择阶段定图 key=" .. tostring(BG_PLANNED_KEY))
+end
+
+-- [Skin] 背景图源变化后重刷已生成的挂件（未生成时仅记录，Ensure 灌图时会取最新值）。
+function ClientRenderer:RefreshBackgroundImage()
+    if not self._bgWidget then return end
+    pcall(function() self:_tryPaintBackgroundWidget(self._bgWidget, self._bgBoardIndex or 1, 0) end)
+end
+
 -- 从 uw 里按「真实控件名 → 配置名 → 遍历带 SetImageContent 的子控件」定位图片控件。
 local function findWidgetImage(uw)
     if not uw then return nil, "uw=nil" end
@@ -727,12 +748,15 @@ function ClientRenderer:_tryPaintBackgroundWidget(actor, idx, tries)
 
     local cfg = Config.BackgroundWidget or {}
     local images = cfg.OpponentImages or {}
-    local imgKey = images[BG_IMAGE_KEY] or images.Human
+    -- [BG] 暂时完全走皮肤图：技能阶段定图 > 实例皮肤键 > 默认皮肤图(id=0)，不再回退难度图
+    local cfgSkinImages = (Config.Skin and Config.Skin.Background and Config.Skin.Background.ImageKeys) or {}
+    local imgKey = BG_PLANNED_KEY or self._bgSkinKey or cfgSkinImages[0] or images.Human
     local imgRef = resolveRef(imgKey)
     local okSet = pcall(function() img:SetImageContent(imgRef) end)
     pcall(function() if wc.RequestRedraw then wc:RequestRedraw() end end)
     print("[BG][Paint] 灌图成功 index=" .. tostring(idx) .. " try=" .. tostring(tries) ..
-        " via=" .. tostring(how) .. " key=" .. tostring(BG_IMAGE_KEY) ..
+        " via=" .. tostring(how) .. " diffKey=" .. tostring(BG_IMAGE_KEY) ..
+        " skinKey=" .. tostring(self._bgSkinKey or "nil") ..
         " imgKey=" .. tostring(imgKey) .. " ref=" .. tostring(imgRef) .. " ok=" .. tostring(okSet))
 end
 

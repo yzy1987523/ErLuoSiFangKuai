@@ -472,6 +472,8 @@ function TetrisClientBattle:_setupMode(realCount)
     if count == nil then count = self._fallbackPlayerCount or 0 end
     self.isVersus = count >= 2
     self._modeStarted = true
+    -- [BG] 背景图已在技能选择阶段由 TetrisClient:_prepareBackgroundFromSkin 定好；
+    -- 这里不再改图键，避免覆盖玩家装备的皮肤图。
     print("[P5-5b] 模式确定(权威人数=" .. tostring(count) .. ") → " .. (self.isVersus and "双人" or "单人AI"))
     if self.isVersus then
         -- 双人：定期上报本地盘快照给服务端中转（带 senderKey）
@@ -517,17 +519,6 @@ function TetrisClientBattle:OnBoardTransform(seats)
     -- [特效客户端化] 记录几何 seat(0/1，=索引-1) 到我方/对手的映射，供 clearFx 事件选 renderer
     self._fxSeatMine = (mineIdx or 1) - 1
     self._fxSeatOther = (otherIdx or 2) - 1
-    -- [BG] 客户端背景挂件生成开关在 ClientRenderer.EnsureBackgroundWidget 内读 Config.BackgroundWidget.SpawnMode；
-    -- 当前 "Server" 由服务端生成，这里调用会直接 return（保留调用，后期改 "Client" 即生效）
-    if self.localRenderer then
-        self.localRenderer:SetBasis(mine.origin, mine.right)
-        pcall(function() self.localRenderer:Update(self.localGame:BuildRenderState()) end)
-        pcall(function() self.localRenderer:EnsureBackgroundWidget(1) end)
-    end
-    if self.oppRenderer then
-        self.oppRenderer:SetBasis(other.origin, other.right)
-        pcall(function() self.oppRenderer:EnsureBackgroundWidget(2) end)
-    end
     self._boardSeats = seats
     self._boardReady = true
     -- [权威人数] 两个 seat 中 playerKey 非 0 的个数 = 服务端权威真人数（单人另一 seat 为 0）
@@ -537,7 +528,20 @@ function TetrisClientBattle:OnBoardTransform(seats)
             realCount = realCount + 1
         end
     end
+    -- [BG] 必须先定模式注入难度图键，再生成挂件，否则挂件首帧会灌成 Human
     self:_setupMode(realCount)
+    if self.localRenderer then
+        self.localRenderer:SetBasis(mine.origin, mine.right)
+        pcall(function() self.localRenderer:Update(self.localGame:BuildRenderState()) end)
+        pcall(function() self.localRenderer:EnsureBackgroundWidget(1) end)
+    end
+    if self.oppRenderer then
+        self.oppRenderer:SetBasis(other.origin, other.right)
+        pcall(function() self.oppRenderer:EnsureBackgroundWidget(2) end)
+    end
+    -- [Skin] 挂件已生成，再补一次换皮（_startBattle 时 renderer 尚未创建，皮肤键没落到实例上）
+    print("[BG] 盘面就绪 onBackgroundReady=" .. tostring(self.onBackgroundReady ~= nil))
+    if self.onBackgroundReady then pcall(self.onBackgroundReady) end
     print("[P7][Battle] 盘面基底已应用 我方 origin=(" .. tostring(mine.origin.X) .. "," ..
         tostring(mine.origin.Y) .. "," .. tostring(mine.origin.Z) .. ") 对手 origin=(" ..
         tostring(other.origin.X) .. "," .. tostring(other.origin.Y) .. "," .. tostring(other.origin.Z) .. ")")

@@ -29,6 +29,7 @@ local DIAG_SKIP_SAVE = false
 -- [经济系统] 服务端权威模块（存档/签到/等级/成就/押注托管派彩）
 local okEco, EconomyServer = pcall(require, "EnvLua.Server.Economy.EconomyServer")
 if not okEco then EconomyServer = nil print("[Eco][WARN] EconomyServer 加载失败: " .. tostring(EconomyServer)) end
+local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")  -- [Skin] 换皮存档字段 key
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
 local SkinApplyServer = require("EnvLua.Server.Tetris.SkinApplyServer")  -- [Skin] 换皮落地（大框/小框/背景/头像框）
@@ -674,7 +675,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P10_SignIn")            -- [Eco] 七日签到
         self:RegisterServerFunction("P10_ClaimAchievement")  -- [Eco] 领取成就奖励
         self:RegisterServerFunction("P10_ClaimLevel")        -- [Eco] 领取等级奖励
-        self:RegisterServerFunction("P10_EquipSkin")         -- [Skin] 装备皮肤（四类）
+        self:RegisterServerFunction("P10_SaveSkin")          -- [Skin] 换皮字段批量落盘（不校验/不广播）
         self:RegisterServerFunction("P5_ReportMatchStats")   -- [Eco] 最终结算上报本场统计（无技能胜/四消）
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
@@ -779,6 +780,7 @@ end
 function ClassicGameState:RefreshBackgroundOpponentImages()
     local cfg = TetrisConfig.BackgroundWidget
     if not (cfg and cfg.Enabled and cfg.ImageChildName and cfg.OpponentImages) then return end
+    if cfg.SpawnMode ~= "Server" then return end  -- [Skin] Client 模式：背景由客户端生成+灌图
     if not self._bgWidgets then return end
     local kind = self._bgImageKey or "Human"
     local key = cfg.OpponentImages[kind] or cfg.OpponentImages.Human
@@ -1481,18 +1483,27 @@ function ClassicGameState:P10_QueryEco(key)
     end
 end
 
--- [Skin] C→S 装备皮肤：写档 + 广播 + 立即落地共享 3D 对象
-function ClassicGameState:P10_EquipSkin(key, skinType, itemId)
-    if not EconomyServer then return end
+-- [Skin] C→S 纯写档：换皮在客户端本地生效，面板关闭/回合结束批量提交这 4 个字段。
+-- 不做类型校验、不做状态广播、不触发 3D/UI 落地，避免再走旧的装备权威链。
+function ClassicGameState:P10_SaveSkin(key, frameId, blockId, bgId, avatarId)
+    if DIAG_SKIP_SAVE then return end
+    if type(CustomSaveAPI) ~= "table" or not SaveConfig then return end
     local ps = findPlayerStateByKey(key)
-    if not ps then print("[Skin][WARN] EquipSkin 找不到玩家 key=" .. tostring(key)); return end
-    local ok = pcall(EconomyServer.EquipSkin, self, ps, key, skinType, itemId)
-    if not ok then return end
-    local okRead, f, b, bg, av = pcall(EconomyServer.ReadSkinIds, ps)
-    if okRead then
-        SkinApplyServer.SetPlayer(self, key, f, b, bg, av)
-        pcall(function() SkinApplyServer.Apply(self) end)
+    if not ps then print("[Skin][WARN] SaveSkin 找不到玩家 key=" .. tostring(key)); return end
+    local function norm(v)
+        local n = tonumber(v) or 0
+        if n < 0 then n = 0 end
+        return math.floor(n)
     end
+    local f, b, bg, av = norm(frameId), norm(blockId), norm(bgId), norm(avatarId)
+    local K = SaveConfig.Keys
+    pcall(function() CustomSaveAPI.SetPlayerCustomSaveData(ps, K.EquipFrame, f) end)
+    pcall(function() CustomSaveAPI.SetPlayerCustomSaveData(ps, K.EquipBlock, b) end)
+    pcall(function() CustomSaveAPI.SetPlayerCustomSaveData(ps, K.EquipBackground, bg) end)
+    pcall(function() CustomSaveAPI.SetPlayerCustomSaveData(ps, K.EquipAvatar, av) end)
+    print("[Skin][Server] 换皮存档已写 key=" .. tostring(key) ..
+        " frame=" .. tostring(f) .. " block=" .. tostring(b) ..
+        " bg=" .. tostring(bg) .. " avatar=" .. tostring(av))
 end
 
 function ClassicGameState:P10_SignIn(key, day)

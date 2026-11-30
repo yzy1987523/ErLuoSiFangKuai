@@ -756,9 +756,9 @@ TetrisConfig.BoardBackdrop3D_small = {
 -- 必须在 AssetRef 注册该 ActorPreset 并执行 update preset（GenerateAssetRef.lua 才会生成键）。
 TetrisConfig.BackgroundWidget = {
     Enabled = true,                                   -- 是否生成远景背景 3D UI 挂件（双盘 → 2 个 Actor）
-    -- 【3D UI 生成端开关】"Server"=服务端生成+灌图；"Client"=客户端生成。
-    -- 对齐正确版（startcubeactor）过程：纯服务端生成 + 灌图（客户端 3D UI 灌图有官方 bug）。
-    SpawnMode = "Server",
+    -- 【3D UI 生成端开关】"Server"=服务端生成+灌图；"Client"=客户端生成+灌图。
+    -- 2026-11-29 改为客户端生成：服务端 Spawn/Flash 加闸全部跳过，客户端 EnsureBackgroundWidget 读此开关。
+    SpawnMode = "Client",
     PresetKey = "46_ActorPreset_830160950",           -- 带 WidgetComponent 的远景背景 Actor 预设键（AssetRef）
     DistanceBehindM = -1,                              -- 盘心沿视线方向再向后推的距离（远景，比 BehindBoardWidget 更远）
     Scale = { X = 13, Y = 13, Z = 13 },               -- 整体缩放（对齐正确版 13；原 153 为错误放大）
@@ -2032,6 +2032,7 @@ TetrisConfig.Skin = {
     --    （imageKeyOf 对 BACKGROUND 直接取 imageKey）。id=0 不配图 = 保持原有难度/Human 背景图。
     Background = {
         ImageKeys = {
+            [0]  = "23_ImagePreset_181441388672421",  -- 默认背景皮肤图（暂沿用装扮界面默认示意图）
             [1]  = "23_ImagePreset_181444279304951",  -- 冰雪极光
             [2]  = "23_ImagePreset_181442359562973",  -- 埃及金字塔
             [3]  = "23_ImagePreset_181442818938122",  -- 罗马斗兽场

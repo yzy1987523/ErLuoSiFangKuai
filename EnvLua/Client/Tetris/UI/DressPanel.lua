@@ -184,7 +184,7 @@ local function equipItem(item)
     if not item then return end
     markUnlocked(item)
     EQUIPPED_BY_TYPE[item.type or ""] = item.id
-    -- [Skin] 通知 TetrisClient：本地立即生效 + 上报服务端权威写档/广播
+    -- [Skin] 通知 TetrisClient：本地立即生效（4 个字段在关闭面板时统一写档）
     local skinType = SKIN_TYPE_BY_ITEM_TYPE[item.type or ""]
     print("[Skin][Dress] equipItem item=" .. tostring(item.id) .. " type=" .. tostring(item.type) ..
         " skinType=" .. tostring(skinType) .. " onEquip=" .. type(optsRef.onEquip))
@@ -591,6 +591,8 @@ end
 
 function DressPanel.Close()
     if not opened then return end
+    local onClose = optsRef.onClose
+    if type(onClose) == "function" then pcall(onClose) end
     for _, l in ipairs(listeners) do
         pcall(function() hostRef:RemoveVPEvent(EV_CLICK, l.cb, hostRef) end)
     end
