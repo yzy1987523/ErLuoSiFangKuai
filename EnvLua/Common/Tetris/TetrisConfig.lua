@@ -635,7 +635,7 @@ TetrisConfig.NativeUI = {
 -- 必须在 AssetRef 注册该 ActorPreset 并执行 update preset（GenerateAssetRef.lua 才会生成键）。
 TetrisConfig.BehindBoardWidget = {
     Enabled = true,                                   -- 是否生成盘面背后 3D UI 挂件
-    SpawnMode = "Server",                             -- 生成端："Server"=服务端生成（当前，只生成 Actor 不灌分数）/ "Client"=后期客户端生成
+    SpawnMode = "Client",                             -- 生成端：客户端生成 Actor + 本地灌对手分数/小框皮肤；服务端跳过
     PresetKey = "46_ActorPreset_1273493010",           -- 带 WidgetComponent 的 Actor 预设键（AssetRef）
     DistanceBehindM = 0.51,                               -- 盘心沿视线方向再向后推的距离（盘面背后，调此值）
     Scale = { X = 7.52, Y = 7.52, Z = 7.52 },                   -- 整体缩放（影响 WidgetComponent 的世界尺寸）
@@ -661,7 +661,7 @@ TetrisConfig.BehindBoardWidget = {
 -- 显示道具图片（类型 >= Item.TypeMin，即 PieceImages[9/10/11]）时颜色强制为白色；普通方块按 PieceTint 染色。
 TetrisConfig.BigFrame3D = {
     Enabled = true,                                       -- 默认关闭；填入下方 PresetKey 并置 true 后生效（替代 2D Hold/Next）
-    SpawnMode = "Server",                                 -- 生成端："Server"=服务端生成（当前）/ "Client"=后期客户端生成（Hold/Next 实时预览需要低延迟）
+    SpawnMode = "Client",                                 -- 生成端：客户端生成 Actor + 本地灌 Hold/Next/backlight/大框皮肤；服务端跳过
     -- 3D 大框 Actor 预设键（46_ActorPreset_*，带 WidgetComponent 的 UMG，内含 Hold / Next 两个 Image 控件）
     -- 【必填】在编辑器里创建一个带 WidgetComponent 的 ActorPreset，UMG 内放两个 Image 控件，注册后填入其键
     PresetKey = "46_ActorPreset_612940845",
@@ -1535,6 +1535,14 @@ TetrisConfig.AvatarUI = {
         "23_ImagePreset_181442334583358",
         "23_ImagePreset_181441512885511",
     },
+    -- [AI] 单人三档 AI 对手头像（head_ai_0/1/2），按难度 key 取用。
+    -- 注意：这 3 个 key 必须经 WOW Editor 注册并 update preset 进入 AssetRef，
+    -- 否则 ClientUI:Image 内部 AssetRef[key] 为 nil，头像不会换。
+    AIAvatarKeys = {
+        Easy   = "23_ImagePreset_181442230665639",   -- head_ai_0
+        Normal = "23_ImagePreset_181444571162087",   -- head_ai_1
+        Hard   = "23_ImagePreset_181443193193093",   -- head_ai_2
+    },
     -- [BO3] 头像框上方胜利标记（各2个，默认透明，胜1局点亮第1个、胜2局点亮第2个）。
     -- 索引 1/2 对应第1/第2胜；未获=透明(SetWidgetImageOpacity 0)、已获=白色(颜色1,1,1 + 透明度1)。
     WinMarks = {
@@ -1984,9 +1992,11 @@ TetrisConfig.Skin = {
             [4] = "23_ImagePreset_181443799080185", [5] = "23_ImagePreset_181442935781753",
         },
         -- 头像框图片控件（我方 / 对方）
+        -- 必须存 ci(...) 数字 InstanceID：ClientUI.writeWidget 会数字 + 反查 UUID 双写。
+        -- 存原始 UUID 字符串只会写一次字符串形态，客户端 CustomUIAPI 写入会静默失效。
         HeadFrameWidgets = {
-            [1] = "1_CreativeInstance_23643898473480052",
-            [2] = "1_CreativeInstance_23643899249133052",
+            [1] = ci("1_CreativeInstance_23643898473480052"),
+            [2] = ci("1_CreativeInstance_23643899249133052"),
         },
     },
 

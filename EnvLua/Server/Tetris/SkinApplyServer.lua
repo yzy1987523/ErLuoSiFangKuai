@@ -109,27 +109,9 @@ local function paintComponent(actor, compNames, imgKey, modelKey, tag)
     return false
 end
 
--- 2D 头像框：CustomUI 控件按玩家个性化写；数字 InstanceID + UUID 字符串双写（项目既定纪律）。
-local function paintHeadFrame(ps, key, frameId)
-    local map = SK.Frame and SK.Frame.HeadFrameWidgets
-    if type(map) ~= "table" or not map[1] or not map[2] then return end
-    local imgKey = SkinUtil.FrameKey("Head", frameId)
-    local ref = SkinUtil.Ref(imgKey)
-    if not ref then
-        print("[Skin][Server][WARN] 头像框图未注册 key=" .. tostring(imgKey))
-        return
-    end
-    for idx = 1, 2 do
-        local rawKey = map[idx]
-        local numericId = (type(CreativeInstance) == "table") and CreativeInstance[rawKey] or nil
-        if numericId then
-            pcall(function()
-                CustomUIAPI.SetImageWidgetContent(ps, numericId, ref)
-                CustomUIAPI.SetImageWidgetContent(ps, rawKey, ref)
-            end)
-        end
-    end
-end
+-- [Skin] 2D 头像框已改为客户端权威：HeadFrameWidgets 存 ci(...) 数字 InstanceID，
+-- 由 SkinApplyClient.Apply → ClientUI.writeWidget 做数字 + UUID 双写。
+-- 服务端不再写头像框，避免用旧装备缓存把客户端刚换好的头像框刷回去。
 
 -- 缓存单个玩家的装备（key = PlayerState:GetPlayerKey()）
 function SkinApplyServer.SetPlayer(gs, key, frame, block, background, avatar)
@@ -176,19 +158,25 @@ function SkinApplyServer.Apply(gs)
         local modelKey = (SK.Frame and SK.Frame.ModelKeys and SK.Frame.ModelKeys[frameId])
             or (SK.Frame and SK.Frame.ModelKeys and SK.Frame.ModelKeys[0])
 
-        local big = scene[SK.Frame and SK.Frame.BigActorKeys and SK.Frame.BigActorKeys[boardIndex]]
-        if big then
-            pcall(function()
-                paintComponent(big, SK.Frame.BigComponentNames, bigImgKey, modelKey,
-                    "大框 front board=" .. tostring(boardIndex))
-            end)
+        -- [S3D] 大框/小框已改客户端生成：SpawnMode="Client" 时服务端 _scene3d 里没有这两个 Actor，
+        -- 灌图由 ClientRenderer:SetFrameSkin 完成；这里只在旧的服务端生成模式下执行。
+        if (Config.BigFrame3D or {}).SpawnMode == "Server" then
+            local big = scene[SK.Frame and SK.Frame.BigActorKeys and SK.Frame.BigActorKeys[boardIndex]]
+            if big then
+                pcall(function()
+                    paintComponent(big, SK.Frame.BigComponentNames, bigImgKey, modelKey,
+                        "大框 front board=" .. tostring(boardIndex))
+                end)
+            end
         end
-        local small = scene[SK.Frame and SK.Frame.SmallActorKeys and SK.Frame.SmallActorKeys[boardIndex]]
-        if small then
-            pcall(function()
-                paintComponent(small, SK.Frame.SmallComponentNames, smallImgKey, modelKey,
-                    "小框 board=" .. tostring(boardIndex))
-            end)
+        if (Config.BehindBoardWidget or {}).SpawnMode == "Server" then
+            local small = scene[SK.Frame and SK.Frame.SmallActorKeys and SK.Frame.SmallActorKeys[boardIndex]]
+            if small then
+                pcall(function()
+                    paintComponent(small, SK.Frame.SmallComponentNames, smallImgKey, modelKey,
+                        "小框 board=" .. tostring(boardIndex))
+                end)
+            end
         end
         -- 背景：id=0 走回原有难度/Human 图链路（切回默认时把皮肤图刷掉）；
         -- 具名皮肤用装扮界面同一张 imageKey 覆盖远景 Actor。
@@ -212,22 +200,8 @@ function SkinApplyServer.Apply(gs)
         end
     end
 
-    -- 头像框按每个玩家自己的棋盘皮肤写（2D 个性化控件）
-    local arr = nil
-    pcall(function() arr = Game:GetAllPlayerStates() end)
-    if arr and type(arr.Num) == "function" then
-        for i = 0, arr:Num() - 1 do
-            local ps = arr:Get(i)
-            if ps then
-                local okKey, pk = pcall(function() return ps:GetPlayerKey() end)
-                if okKey and pk then
-                    local frameId = SkinApplyServer.Get(gs, pk)
-                    pcall(function() paintHeadFrame(ps, pk, frameId) end)
-                end
-            end
-        end
-    end
-    print("[Skin][Server] 已落地 3D 框/背景/头像框")
+    -- [Skin] 2D 头像框由客户端权威写入（见 SkinApplyClient.Apply），服务端不再覆盖。
+    print("[Skin][Server] 已落地 3D 框/背景（头像框由客户端写）")
 end
 
 return SkinApplyServer

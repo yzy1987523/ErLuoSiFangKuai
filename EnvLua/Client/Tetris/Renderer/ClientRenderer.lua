@@ -9,6 +9,7 @@
 -- 权威 API 来源：EnvLua/Core/LuaHint/{CreativeGameAPI,WoWActorBase,WoWStaticMeshComponentBase,GameAPI}.lua
 -- 资源键来源：EnvLua/Common/TetrisConfig.lua Render 段 + EnvLua/Preset/AssetRef.lua（均已在编辑器注册）
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
+local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
 
 local ClientRenderer = {}
 ClientRenderer.__index = ClientRenderer
@@ -115,6 +116,15 @@ function ClientRenderer:new(origin, right)
     o._itemFallbackWarned = {}
     o._bgWidget = nil          -- [BG] 远景背景 3D UI 挂件（本 renderer 对应盘面一个）
     o._bgBoardIndex = nil      -- 记录生成时的 boardIndex，供 SetBasis 变化后重定位
+    -- [S3D] 大框 BigFrame3D / 小框 BehindBoardWidget 客户端生成的 Actor
+    o._bigWidget = nil
+    o._bigWidgetIndex = nil
+    o._behindWidget = nil
+    o._behindWidgetIndex = nil
+    o._bfHold, o._bfNext, o._bfBacklight = nil, nil, false
+    o._bfHoldLast, o._bfNextLast = nil, nil
+    o._widgetScore = 0
+    o._frameId = 0
     return o
 end
 
@@ -125,6 +135,9 @@ function ClientRenderer:SetBasis(origin, right)
     if right and right.X ~= nil then self.rightM = right end
     -- 基底变化后重定位已生成的背景挂件（出生点装置晚注入导致基底更新时保持对齐）
     if self._bgWidget then pcall(function() self:_reanchorBackgroundWidget() end) end
+    -- [S3D] 大框/小框同样跟随基底变化
+    if self._bigWidget then pcall(function() self:_reanchorSceneWidget("_bigWidget", Config.BigFrame3D, 1) end) end
+    if self._behindWidget then pcall(function() self:_reanchorSceneWidget("_behindWidget", Config.BehindBoardWidget, 1) end) end
 end
 
 -- [BG] 关闭 billboard：bFaceCamera 字段直接赋值常被代理吞掉或 SetWidget 异步加载覆盖，
@@ -332,6 +345,270 @@ function ClientRenderer:_reanchorBackgroundWidget()
     })
     if rotObj then pcall(function() self._bgWidget:K2_SetActorRotation(rotObj, false) end) end
     pcall(function() self._bgWidget:K2_SetActorLocation(cm, false, nil, true) end)
+end
+
+-- ===================== [S3D] 大框 / 小框：客户端生成 Actor 与本地灌图 =====================
+-- 与服务端 TetrisScene3DUIServer.basisOf 数学等价（已实跑验证的符号）：
+--   center=origin+right*(w/2)，center.Z=origin.Z-h/2；frameYaw=atan2(right.X,-right.Y)
+--   flipAxis180=true → forward=(right.Y,-right.X)；false → forward=(-right.Y,right.X)
+-- 位置 CreateActor 用米；K2_SetActorLocation 用厘米（×100）。
+local function sceneWidgetEnabled(cfg)
+    return type(cfg) == "table" and cfg.Enabled and cfg.SpawnMode == "Client"
+end
+
+local function widgetComponentOf(actor)
+    local wc = nil
+    pcall(function() wc = actor:GetComponentByName("WidgetComponent") end)
+    if not wc then pcall(function() wc = actor:GetComponentByClass("WidgetComponent") end) end
+    return wc
+end
+
+local function userWidgetOf(wc)
+    local uw = nil
+    pcall(function() uw = wc:GetUserWidgetObject() end)
+    if not uw then pcall(function() uw = wc:GetWidget() end) end
+    return uw
+end
+
+local function findNamedWidget(uw, names, containerName)
+    if not uw or not names then return nil end
+    if type(names) == "string" then names = { names } end
+    local function try(parent, nm)
+        local w = nil
+        pcall(function() w = parent:GetWidgetFromName(nm) end)
+        return w
+    end
+    if containerName then
+        local box = try(uw, containerName)
+        if box then
+            for _, nm in ipairs(names) do
+                local w = try(box, nm)
+                if w then return w end
+            end
+        end
+    end
+    for _, nm in ipairs(names) do
+        local w = try(uw, nm)
+        if w then return w end
+    end
+    return nil
+end
+
+local function sceneTransform(self, cfg, boardIndex, signFwd)
+    if not (cfg and cfg.Enabled) then return nil end
+    local board = Config.Board or {}
+    local w = ((board.Cols or 10) - 1) * STEP_M
+    local h = ((board.Rows or 20) - 1) * STEP_M
+    local o, r = self.originM, self.rightM
+    local rx, ry = r.X or 0, r.Y or 0
+    local frameYaw = atan2compat(rx, -ry)
+    local flip = (Config.BoardFlipAxis180 == true)
+    local fx, fy = (flip and ry or -ry), (flip and -rx or rx)
+    local cx = o.X + rx * (w / 2)
+    local cy = o.Y + ry * (w / 2)
+    local cz = o.Z - h / 2
+    local D = (type(cfg.DistanceBehindM) == "number" and cfg.DistanceBehindM)
+        or (type(cfg.DistanceFrontM) == "number" and cfg.DistanceFrontM) or 0
+    local side = cfg.SideOffsetM or 0
+    local hgt = cfg.HeightOffsetM or 0
+    local pos = {
+        X = cx + fx * D * signFwd + rx * side,
+        Y = cy + fy * D * signFwd + ry * side,
+        Z = cz + hgt,
+    }
+    local bias = 0
+    if type(cfg.RotationBiasByIndex) == "table" then bias = cfg.RotationBiasByIndex[boardIndex] or 0 end
+    local rotObj = nil
+    pcall(function()
+        if type(FRotator) == "table" and FRotator.MakeFromEuler then
+            rotObj = FRotator.MakeFromEuler(Game:ConstructFVectorByLuaTable({
+                X = 0, Y = 0, Z = frameYaw * 180 / math.pi + bias,
+            }))
+        end
+    end)
+    return pos, rotObj
+end
+
+function ClientRenderer:_spawnSceneWidget(field, cfg, boardIndex, signFwd, tag)
+    if not sceneWidgetEnabled(cfg) or self[field] then return end
+    local ref = resolveRef(cfg.PresetKey)
+    if not ref then
+        if not self[field .. "RefWarned"] then
+            self[field .. "RefWarned"] = true
+            print("[S3D][Client][WARN] 资源未注册 " .. tostring(tag) .. " key=" .. tostring(cfg.PresetKey))
+        end
+        return
+    end
+    local pos, rotObj = sceneTransform(self, cfg, boardIndex, signFwd)
+    if not pos then return end
+    local sc = cfg.Scale or { X = 1, Y = 1, Z = 1 }
+    local scaleVec = Game:ConstructFVectorByLuaTable({
+        X = sc.X or 1, Y = sc.Y or 1, Z = sc.Z or 1,
+    })
+    local ok, actor = pcall(function()
+        return CreativeGameAPI.CreateActor(ref, Game:ConstructFVectorByLuaTable(pos), nil, nil, nil)
+    end)
+    if not ok or not actor then
+        print("[S3D][Client][WARN] CreateActor 失败 " .. tostring(tag) .. " err=" .. tostring(actor))
+        return
+    end
+    self[field] = actor
+    self[field .. "Index"] = boardIndex
+    pcall(function()
+        actor:K2_SetActorLocation(Game:ConstructFVectorByLuaTable({
+            X = pos.X * 100, Y = pos.Y * 100, Z = pos.Z * 100,
+        }), false, nil, true)
+    end)
+    if rotObj then pcall(function() actor:K2_SetActorRotation(rotObj, false) end) end
+    pcall(function() actor:SetActorScale3D(scaleVec) end)
+    pcall(function() if actor.SetActorEnableCollision then actor:SetActorEnableCollision(false) end end)
+    pcall(function() if actor.SetActorHiddenInGame then actor:SetActorHiddenInGame(false) end end)
+    -- SetWidget 由 ActorPreset 自带；这里只等 UMG 异步就绪后补灌内容。
+    pcall(function()
+        actor:AddTimerOnce(0.5, function() self:_flushSceneWidget(field) end)
+    end)
+    print("[S3D][Client] 已生成 " .. tostring(tag) .. " boardIndex=" .. tostring(boardIndex) ..
+        " pos=(" .. string.format("%.2f", pos.X) .. "," .. string.format("%.2f", pos.Y) .. "," ..
+        string.format("%.2f", pos.Z) .. ")")
+end
+
+-- [视角映射] which="big" 只生成我方盘大框；which="small" 只生成对方盘小框。
+-- 不传 which 保留旧行为（两侧都生成），但当前两个调用方必须显式传，避免不该显示的框被生成。
+function ClientRenderer:EnsureSceneWidgets(boardIndex, which)
+    if which == nil or which == "big" then
+        self:_spawnSceneWidget("_bigWidget", Config.BigFrame3D, boardIndex, 1, "BigFrame3D")
+    end
+    if which == nil or which == "small" then
+        self:_spawnSceneWidget("_behindWidget", Config.BehindBoardWidget, boardIndex, 1, "BehindBoardWidget")
+    end
+end
+
+function ClientRenderer:_reanchorSceneWidget(field, cfg, signFwd)
+    local actor = self[field]
+    if not actor or not sceneWidgetEnabled(cfg) then return end
+    local pos, rotObj = sceneTransform(self, cfg, self[field .. "Index"] or 1, signFwd)
+    if not pos then return end
+    if rotObj then pcall(function() actor:K2_SetActorRotation(rotObj, false) end) end
+    pcall(function()
+        actor:K2_SetActorLocation(Game:ConstructFVectorByLuaTable({
+            X = pos.X * 100, Y = pos.Y * 100, Z = pos.Z * 100,
+        }), false, nil, true)
+    end)
+end
+
+function ClientRenderer:_flushSceneWidget(field)
+    if field == "_bigWidget" then self:_paintBigFrame(0)
+    elseif field == "_behindWidget" then self:_paintSmallFrame(0) end
+end
+
+function ClientRenderer:_retryScenePaint(field, fn, tries)
+    if tries >= 12 then return end
+    local actor = self[field]
+    if not actor then return end
+    pcall(function()
+        actor:AddTimerOnce(0.5, function() fn(tries + 1) end)
+    end)
+end
+
+-- 大框：Hold / Next / backlight + 棋盘框皮肤「大框 front」图。
+function ClientRenderer:SetBigFrameHoldNext(holdType, nextType, backlight)
+    if not sceneWidgetEnabled(Config.BigFrame3D) then return end
+    self._bfHold, self._bfNext, self._bfBacklight = holdType, nextType, backlight == true
+    self:_paintBigFrame(0)
+end
+
+-- which="big" 只刷我方盘大框；which="small" 只刷对方盘小框；nil 保留旧行为（两侧都刷）。
+function ClientRenderer:SetFrameSkin(frameId, which)
+    self._frameId = SkinUtil.NormalizeId(frameId)
+    if which ~= "small" then self:_paintBigFrame(0) end
+    if which ~= "big" then self:_paintSmallFrame(0) end
+end
+
+function ClientRenderer:_paintBigFrame(tries)
+    local cfg = Config.BigFrame3D
+    local actor = self._bigWidget
+    if not (actor and sceneWidgetEnabled(cfg)) then return end
+    local wc = widgetComponentOf(actor)
+    local uw = userWidgetOf(wc)
+    if not uw then
+        local this = self
+        self:_retryScenePaint("_bigWidget", function(n) this:_paintBigFrame(n) end, tries)
+        return
+    end
+    local imgs, tints = Config.PieceImages, Config.PieceTint
+    local function setImg(names, t, lastKey)
+        local w = findNamedWidget(uw, names, cfg.FrontContainerName)
+        if not w then return false end
+        local key = (t and imgs) and imgs[t] or nil
+        local ref = resolveRef(key)
+        pcall(function() w:SetVisible(ref ~= nil) end)
+        if not ref then
+            self[lastKey] = nil
+        elseif self[lastKey] ~= t then
+            self[lastKey] = t
+            pcall(function() w:SetImageContent(ref) end)
+            local item = type(Config.IsItemType) == "function" and Config.IsItemType(t)
+            local c = (not item and tints) and tints[t] or nil
+            local color = c and Game:ConstructFVectorByLuaTable({ X = c.X, Y = c.Y, Z = c.Z }) or nil
+            if color then pcall(function() w:SetImageColor(color) end) end
+        end
+        return true
+    end
+    local okHold = setImg(cfg.HoldImageChildName, self._bfHold, "_bfHoldLast")
+    local okNext = setImg(cfg.NextImageChildName, self._bfNext, "_bfNextLast")
+    local bl = findNamedWidget(uw, cfg.BacklightChildName, nil)
+    if bl then pcall(function() bl:SetVisible(self._bfBacklight == true) end) end
+    local SK = Config.Skin or {}
+    local frameCfg = SK.Frame or {}
+    local skinImg = findNamedWidget(uw, frameCfg.BigComponentNames, nil)
+    local skinRef = resolveRef(SkinUtil.FrameKey("Big", self._frameId or 0))
+    if skinImg and skinRef then pcall(function() skinImg:SetImageContent(skinRef) end) end
+    if not (okHold and okNext) then
+        local this = self
+        self:_retryScenePaint("_bigWidget", function(n) this:_paintBigFrame(n) end, tries)
+    end
+end
+
+-- 小框：对手分数文本 + 棋盘框皮肤「小框」图。
+function ClientRenderer:SetOpponentScore(score)
+    if not sceneWidgetEnabled(Config.BehindBoardWidget) then return end
+    self._widgetScore = tonumber(score) or 0
+    self:_paintSmallFrame(0)
+end
+
+function ClientRenderer:_paintSmallFrame(tries)
+    local cfg = Config.BehindBoardWidget
+    local actor = self._behindWidget
+    if not (actor and sceneWidgetEnabled(cfg)) then return end
+    local wc = widgetComponentOf(actor)
+    local uw = userWidgetOf(wc)
+    if not uw then
+        local this = self
+        self:_retryScenePaint("_behindWidget", function(n) this:_paintSmallFrame(n) end, tries)
+        return
+    end
+    local scoreTxt = tostring(self._widgetScore or 0)
+    local textWidget = findNamedWidget(uw, cfg.OpponentScoreTextChildName, nil)
+    if textWidget then
+        local okSet = false
+        pcall(function()
+            if type(textWidget.SetTextContent) == "function" then
+                textWidget:SetTextContent(scoreTxt); okSet = true
+            elseif type(textWidget.SetText) == "function" then
+                textWidget:SetText(scoreTxt); okSet = true
+            end
+        end)
+        print("[S3D][Client] 小框分数写入=" .. tostring(okSet) .. " score=" .. scoreTxt)
+    end
+    local SK = Config.Skin or {}
+    local frameCfg = SK.Frame or {}
+    local skinImg = findNamedWidget(uw, frameCfg.SmallComponentNames, nil)
+    local skinRef = resolveRef(SkinUtil.FrameKey("Small", self._frameId or 0))
+    if skinImg and skinRef then pcall(function() skinImg:SetImageContent(skinRef) end) end
+    if not textWidget then
+        local this = self
+        self:_retryScenePaint("_behindWidget", function(n) this:_paintSmallFrame(n) end, tries)
+    end
 end
 
 -- 格坐标 → 世界坐标（米）。right 是盘面横向单位向量，origin 为左上角。
@@ -777,6 +1054,14 @@ function ClientRenderer:Release()
     if self._bgWidget then
         pcall(function() CreativeGameAPI.DestroyActor(self._bgWidget) end)
         self._bgWidget = nil
+    end
+    if self._bigWidget then
+        pcall(function() CreativeGameAPI.DestroyActor(self._bigWidget) end)
+        self._bigWidget = nil
+    end
+    if self._behindWidget then
+        pcall(function() CreativeGameAPI.DestroyActor(self._behindWidget) end)
+        self._behindWidget = nil
     end
     self._clearActors = nil
     self._pool = {}

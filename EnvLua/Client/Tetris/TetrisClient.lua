@@ -348,7 +348,8 @@ function TetrisClient:ApplySkin()
         SkinApplyClient.Apply(self.ui, self.selfKey,
             (battle and battle._oppPlayerKey) or 0,
             battle and battle.localRenderer or nil,
-            battle and battle.oppRenderer or nil)
+            battle and battle.oppRenderer or nil,
+            (battle and battle._isAIOpponent) or false)
     end)
 end
 
@@ -1159,6 +1160,15 @@ function TetrisClient:_startBattle()
         -- 回调：HUD 更新（第二参=对手分数）
         self.battle.onHud = function(uiState, opponentScore)
             if selfRef.ui then selfRef.ui:UpdateHUD(uiState, opponentScore) end
+            -- [S3D] 小框改客户端生成：本盘小框显示对手分，对手盘小框显示我方分。
+            if selfRef.battle then
+                if selfRef.battle.localRenderer and opponentScore ~= nil then
+                    pcall(function() selfRef.battle.localRenderer:SetOpponentScore(opponentScore) end)
+                end
+                if selfRef.battle.oppRenderer and uiState and uiState.score ~= nil then
+                    pcall(function() selfRef.battle.oppRenderer:SetOpponentScore(uiState.score) end)
+                end
+            end
         end
         -- 回调：排行榜数据 → 填表（动态面板与旧预置面板各写各的）
         self.battle.onLeaderboard = function(list)
@@ -1168,16 +1178,19 @@ function TetrisClient:_startBattle()
             if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list) end
         end
         -- 回调：玩家名字 + 头像序号 → 写对局 HUD（并缓存名字供结算拼整句用）
-        self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar, oppKey)
+        self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar, oppKey, oppAvatarKey)
             selfRef.myName = myName
             selfRef.oppName = oppName
-            if selfRef.ui then selfRef.ui:SetPlayerInfo(myName, oppName, myAvatar, oppAvatar) end
+            -- oppAvatar 传数字序号；单人 AI 改传专属头像 key（ClientUI 同时支持两种形态）。
+            local oppAvatarArg = oppAvatarKey or oppAvatar
+            if selfRef.ui then selfRef.ui:SetPlayerInfo(myName, oppName, myAvatar, oppAvatarArg) end
             -- [Skin] 头像序号图先写，再用已装备皮肤覆盖（头像框/头像/cube）
             selfRef:ApplySkin()
         end
         -- 难度传给 AI（单人时 Battle 会用服务端 AI，难度影响 quality）
         self.battle.quality = self.aiQuality or 0.8
         self.battle.aiName = self:GetAIName()
+        self.battle.aiLevelKey = self.aiLevelKey   -- [AI 头像] Easy/Normal/Hard → head_ai_0/1/2
         -- [技能修复] 把选中的技能 key 传给 Battle → ClientGame:SetSkills + ClientInput（否则技能全部不可用）
         self.battle.selectedSkill = self.selectedSkill
         -- [音效修复] 把 AudioManager 传给 Battle → ClientGame（消行/Combo/技能/道具音效）
@@ -1185,7 +1198,7 @@ function TetrisClient:_startBattle()
         print("[Skill] TetrisClient 注入选中技能=" .. tostring(self.selectedSkill))
         self.battle:Start()
         -- [P7/BigFrame3D] 缓冲后再隐藏 loading + 启动重力：
-        -- Start() 已立即上报 hold/next，等 BIGFRAME_WARMUP_SEC 让 RPC 往返把服务端 3D 大框灌好，
+        -- Start() 已立即本地灌 hold/next，等 BIGFRAME_WARMUP_SEC 让 UMG 异步加载完成，
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
         self.host:AddTimerOnce(BIGFRAME_WARMUP_SEC, function()
             if not selfRef.battle then return end

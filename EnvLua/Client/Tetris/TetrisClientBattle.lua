@@ -39,6 +39,8 @@ function TetrisClientBattle:new(host)
     o.onPlayerInfo = nil
     o.quality = 0.8
     o.aiName = "AI"
+    o.aiLevelKey = nil   -- [AI 头像] 由 TetrisClient 注入 Easy/Normal/Hard
+    o._isAIOpponent = nil   -- nil=未判定；true=AI 对手；false=真人对手（供换皮使用）
     -- [技能] 由 TetrisClient 在开局前注入已选技能 key（单技能设计），传给 ClientGame 与 ClientInput
     o.selectedSkill = nil
     -- [音效] 由 TetrisClient 注入的 AudioManager 实例，传给 ClientGame
@@ -221,10 +223,11 @@ function TetrisClientBattle:OnLeaderboard(list)
 end
 
 -- [P7] 玩家信息（服务端下发 {playerKey,name,avatarIndex}）：按 selfKey 区分我方/对方。
--- 双人：另一名真人即对方；单人：对方用 AI 难度名 + 避开真人的头像序号（真人 0 → AI 用 1）。
+-- 双人：另一名真人即对方；单人：对方用 AI 难度名 + 专属 AI 头像（不再用 AvatarPresets 序号）。
 function TetrisClientBattle:OnPlayerInfo(list)
     if type(list) ~= "table" then return end
     local myName, myAvatar, oppName, oppAvatar = nil, 0, nil, nil
+    local oppAvatarKey = nil
     local oppFound = false
     self._oppPlayerKey = 0
     for _, e in ipairs(list) do
@@ -240,14 +243,20 @@ function TetrisClientBattle:OnPlayerInfo(list)
         end
         ::continue::
     end
-    if not oppFound then   -- 单人 AI 对手：名字取难度名，头像序号避开真人
+    self._isAIOpponent = not oppFound   -- 换皮按对手身份分流：AI 用我的皮肤，真人用对手皮肤
+    if not oppFound then   -- 单人 AI 对手：名字取难度名，头像按难度取专属 key
         oppName = self.aiName or "AI"
         oppAvatar = (myAvatar + 1) % 8
+        local A = Config.AvatarUI or {}
+        local keys = A.AIAvatarKeys or {}
+        local level = self.aiLevelKey or "Normal"
+        oppAvatarKey = keys[level] or keys.Normal or keys.Easy or keys.Hard
+        print("[P7] AI 头像 level=" .. tostring(level) .. " key=" .. tostring(oppAvatarKey))
     end
     print("[P7] 玩家信息: 我方=" .. tostring(myName) .. " idx=" .. tostring(myAvatar) ..
         " 对方=" .. tostring(oppName) .. " idx=" .. tostring(oppAvatar))
     if self.onPlayerInfo then
-        pcall(self.onPlayerInfo, myName, oppName, myAvatar, oppAvatar, self._oppPlayerKey)
+        pcall(self.onPlayerInfo, myName, oppName, myAvatar, oppAvatar, self._oppPlayerKey, oppAvatarKey)
     end
 end
 
@@ -534,10 +543,14 @@ function TetrisClientBattle:OnBoardTransform(seats)
         self.localRenderer:SetBasis(mine.origin, mine.right)
         pcall(function() self.localRenderer:Update(self.localGame:BuildRenderState()) end)
         pcall(function() self.localRenderer:EnsureBackgroundWidget(1) end)
+        -- [视角] 我方盘只生成大框；对方盘只生成小框（分数映射保持原样）
+        pcall(function() self.localRenderer:EnsureSceneWidgets(1, "big") end)
+        self:_reportBigFrame()
     end
     if self.oppRenderer then
         self.oppRenderer:SetBasis(other.origin, other.right)
         pcall(function() self.oppRenderer:EnsureBackgroundWidget(2) end)
+        pcall(function() self.oppRenderer:EnsureSceneWidgets(2, "small") end)
     end
     -- [Skin] 挂件已生成，再补一次换皮（_startBattle 时 renderer 尚未创建，皮肤键没落到实例上）
     print("[BG] 盘面就绪 onBackgroundReady=" .. tostring(self.onBackgroundReady ~= nil))
@@ -555,7 +568,7 @@ function TetrisClientBattle:SetLoadingHidden()
 end
 
 -- [P7] 两条件齐备才启动本地盘下落（重力循环从 Start 迁出，避免 loading 期间就落块）。
--- [BigFrame3D] 上报自己盘的 hold/next/backlight 给服务端（仅在变化时发 RPC）。
+-- [BigFrame3D] 大框已改客户端生成：hold/next/backlight 直接写本地 renderer，不再发 RPC。
 function TetrisClientBattle:_reportBigFrame()
     local game = self.localGame
     local board = game and game.board
@@ -569,12 +582,11 @@ function TetrisClientBattle:_reportBigFrame()
     local nk = nt == nil and "#" or tostring(nt)
     if self._bfLastHold == hk and self._bfLastNext == nk and self._bfLastBL == bl then return end
     self._bfLastHold, self._bfLastNext, self._bfLastBL = hk, nk, bl
-    print("[BigFrame3D][Client] 上报 hold=" .. tostring(ht) .. " next=" .. tostring(nt) ..
+    print("[BigFrame3D][Client] 本地灌图 hold=" .. tostring(ht) .. " next=" .. tostring(nt) ..
         " backlight=" .. tostring(bl) .. " selfKey=" .. tostring(self.selfKey))
-    pcall(function()
-        local gs = Game:GetGameState()
-        if gs then gs:CallServerFunction("P7_ReportBigFrame", self.selfKey or 0, ht, nt, bl) end
-    end)
+    if self.localRenderer then
+        pcall(function() self.localRenderer:SetBigFrameHoldNext(ht, nt, bl) end)
+    end
 end
 
 function TetrisClientBattle:_tryBeginFall()
@@ -642,6 +654,11 @@ function TetrisClientBattle:OnOpponentSnapshot(snap)
     if not self.running or not self.oppRenderer then return end
     local rs = Snapshot.ToRenderState(snap)
     self.oppRenderer:Update(rs)
+    -- [S3D] 小框(BehindBoardWidget)改客户端生成后，对手分数由本地快照直接写。
+    -- 约定：盘1小框显盘2分、盘2小框显盘1分 → 对手分数写「我方盘」renderer。
+    if snap.score ~= nil then
+        pcall(function() self.localRenderer:SetOpponentScore(snap.score) end)
+    end
     -- [当前版本] 对手盘消行 3D 框已去掉（用户要求）；对手盘消行表现靠服务端粒子特效（全员可见）。
     -- snap.clearedRows 不再用于画框，仅渲染层数据刷新。
     if type(snap) == "table" and snap.score then self._lastOppScore = snap.score end

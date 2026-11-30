@@ -1,6 +1,6 @@
--- SkinApplyClient：客户端换皮落地（方块 cube 模型 / 双方头像框 / 双方头像 / 远景背景）
--- 3D 大框 front、小框仍是服务端生成的共享 Actor，由 SkinApplyServer 负责；
--- 远景背景改客户端生成（SpawnMode="Client"），本模块直接给 renderer 灌背景皮肤图。
+-- SkinApplyClient：客户端换皮落地（方块 cube 模型 / 双方头像框 / 双方头像 / 远景背景 / 大框小框）
+-- 远景背景、3D 大框 front、小框均已改客户端生成（SpawnMode="Client"），
+-- 本模块直接给 renderer 灌背景皮肤图与大框/小框棋盘皮肤图。
 -- 状态来源：服务端 P10_SkinState(key, frame, block, bg, avatar) 广播，按 playerKey 存储。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local SkinUtil = require("EnvLua.Common.Tetris.SkinUtil")
@@ -53,19 +53,27 @@ local function writeImage(ui, id, key, tag)
 end
 
 -- 统一落地入口。ui/battle 可为空（开局前装备时只写 2D 控件，battle 创建后再补一次）。
-function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer)
+-- isAI=true 表示对手是 AI：对手头像框与可见小框都用我的皮肤；真人对手则用对手皮肤。
+function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer, isAI)
     local SK = Config.Skin or {}
     if selfKey ~= nil then lastSelfKey = tonumber(selfKey) or 0 end
     -- 直接用本次传入的 selfKey 取自己状态，避免 lastSelfKey 被开局前的 Apply(ui,nil,...) 覆盖成 0
     local mine = state[tonumber(selfKey) or 0] or SkinApplyClient.Self()
-    local theirs = state[tonumber(oppKey) or 0]   -- nil=AI/未-known → 保持默认外观
+    local theirs = state[tonumber(oppKey) or 0]
+    -- 对手可见皮肤：AI 跟随我；真人对局取对手状态（未收到时暂不覆盖）。
+    local oppFrameId = nil
+    if isAI == true then
+        oppFrameId = mine.frame
+    elseif theirs then
+        oppFrameId = theirs.frame
+    end
 
     -- 1) 双方头像框（棋盘皮肤）：0=默认图也照写，防止换回默认时残留上一套
     local w = SK.Frame and SK.Frame.HeadFrameWidgets
     if w then
         writeImage(ui, w[1], SkinUtil.FrameKey("Head", mine.frame), "我方头像框")
-        if theirs then
-            writeImage(ui, w[2], SkinUtil.FrameKey("Head", theirs.frame), "对方头像框")
+        if oppFrameId then
+            writeImage(ui, w[2], SkinUtil.FrameKey("Head", oppFrameId), "对方头像框")
         end
     end
 
@@ -86,7 +94,17 @@ function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer)
         pcall(function() oppRenderer:SetSkinModels(SkinUtil.ModelSet(theirs.block)) end)
     end
 
-    -- 4) 远景背景：图键统一在技能选择阶段由 TetrisClient:_prepareBackgroundFromSkin 定好
+    -- 4) 大框/小框棋盘皮肤（Actor 已改客户端生成）
+    -- [视角映射] 我方盘大框恒用我的皮肤；对方盘小框按对手身份：AI 用我的皮肤，真人用对手皮肤。
+    -- 对方大框 / 我方小框不显示，也不换皮；分数映射保持原样不动。
+    if localRenderer then
+        pcall(function() localRenderer:SetFrameSkin(mine.frame, "big") end)
+    end
+    if oppRenderer and oppFrameId ~= nil then
+        pcall(function() oppRenderer:SetFrameSkin(oppFrameId, "small") end)
+    end
+
+    -- 5) 远景背景：图键统一在技能选择阶段由 TetrisClient:_prepareBackgroundFromSkin 定好
     --    （BG_PLANNED_KEY），这里不再改背景，避免战斗期时序竞争覆盖。
 end
 

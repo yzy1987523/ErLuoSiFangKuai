@@ -943,18 +943,22 @@ function ClientUI:FillLeaderboard(entries, skipPanel)
     end
 end
 
--- ===== 对局 HUD：名字 + 头像（服务端分配序号，客户端按序号选图） =====
--- myName/oppName 为显示名；myAvatar/oppAvatar 为 0 基序号，从 AvatarUI.AvatarPresets 取图（取模防越界）。
+-- ===== 对局 HUD：名字 + 头像 =====
+-- myAvatar 为 0 基序号；oppAvatar 传数字序号（从 AvatarUI.AvatarPresets 取图）或
+-- 直接传资源 key 字符串（单人 AI 专属头像），避免增加第 5 个位置参数。
 function ClientUI:SetPlayerInfo(myName, oppName, myAvatar, oppAvatar)
     local N = Config.NameUI or {}
     local A = Config.AvatarUI or {}
     local pool = A.AvatarPresets or {}
-    if #pool == 0 then
+    local oppAvatarKey = type(oppAvatar) == "string" and oppAvatar or nil
+    local oppAvatarIdx = type(oppAvatar) == "number" and oppAvatar or nil
+    -- 有 AI 头像覆盖时，即使候选池为空也要继续写名字 / 对方头像。
+    if #pool == 0 and not oppAvatarKey then
         print("[ClientUI][WARN] AvatarPresets 为空，跳过头像设置")
         return
     end
     local function avatarKey(idx)
-        if type(idx) ~= "number" then return nil end
+        if type(idx) ~= "number" or #pool == 0 then return nil end
         local i = (idx % #pool) + 1
         return pool[i]
     end
@@ -962,18 +966,19 @@ function ClientUI:SetPlayerInfo(myName, oppName, myAvatar, oppAvatar)
     if myName then self:Text(N.SelfName, myName) end
     if oppName then self:Text(N.OppName, oppName) end
     -- 头像：先确保可见并恢复透明度（HideForce 开局压过 0），再写图
-    local function setAvatar(id, idx)
+    local function setAvatar(id, idx, keyOverride)
         if not id then return end
-        local key = avatarKey(idx)
+        local key = keyOverride or avatarKey(idx)
         if not key then return end
         self:Show(id, true)
         self:Opacity(id, 1.0)
         self:Image(id, key)
     end
     setAvatar(A.SelfAvatarIcon, myAvatar)
-    setAvatar(A.OppAvatarIcon, oppAvatar)
+    setAvatar(A.OppAvatarIcon, oppAvatarIdx, oppAvatarKey)
     print("[ClientUI] 玩家信息已写入: " .. tostring(myName) .. " idx=" .. tostring(myAvatar) ..
-        " / " .. tostring(oppName) .. " idx=" .. tostring(oppAvatar))
+        " / " .. tostring(oppName) .. " idx=" .. tostring(oppAvatarIdx) ..
+        " oppKey=" .. tostring(oppAvatarKey))
 end
 
 -- ===== 对战 HUD（收 UIState + 对手分数，驱动所有即时表现）=====

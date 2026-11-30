@@ -1,7 +1,7 @@
 -- 服务端批量生成场景 3D UI：BigFrame3D / BehindBoardWidget / BoardBackdrop3D(_small)。
 -- 背景挂件(远景图)在 TetrisBackgroundServer 单独处理；本模块负责其余四类静态/半静态 3D UI。
--- 官方确认客户端 3D UI 显示有 bug 未修复，当前全部走服务端生成；每类配置读 SpawnMode（"Server" 生效）。
--- 后期官方修复后，把对应配置 SpawnMode 改 "Client"，本模块即跳过该类，客户端各自接管。
+-- 每类配置读 SpawnMode（"Server" 生效）：BigFrame3D / BehindBoardWidget 已改 "Client"，
+-- 本模块会跳过这两类，由 ClientRenderer 各自生成并灌图；BoardBackdrop 两类仍走服务端。
 --
 -- 算法逐字复刻自旧 TetrisRenderer（已实跑验证的位置/符号），改用 GameState 下发的盘面基底 g.oN/rN（米）。
 -- 关键推导（flipAxis180=true，当前配置）：
@@ -179,6 +179,7 @@ end
 function TetrisScene3DUIServer.SetBigFrameHoldNext(host, boardIndex, holdType, nextType, backlight)
     local cfg = Config.BigFrame3D
     if not (cfg and cfg.Enabled) then return end
+    if cfg.SpawnMode ~= "Server" then return end  -- [S3D] 客户端生成时服务端不再持有 Actor
     host._scene3d = host._scene3d or {}
     local actor = host._scene3d["bigframe_" .. tostring(boardIndex)]
     if not actor then
