@@ -1272,6 +1272,8 @@ end
 -- 回合结算不上传排行榜；最终结算才让服务端 SubmitScore/RefreshRank + 引擎上报。
 function TetrisClient:_endBattle(win, score, opponentScore, stats)
     self.phase = "settle"
+    -- 结算即停技能就绪图呼吸灯（AddTimerOnce 递归链，不停会跨局续跑）。
+    if self.ui and self.ui.StopReadyBreath then pcall(function() self.ui:StopReadyBreath() end) end
     if self.audio then
         if win then self.audio:PlayWin() else self.audio:PlayLose() end
         self.audio:StopBGM()
@@ -1404,6 +1406,8 @@ end
 
 function TetrisClient:OnRoundEnd()
     self.phase = "over"
+    -- 兜底停表：即使未走 _endBattle（强制结束/断线）也不留呼吸定时器。
+    if self.ui and self.ui.StopReadyBreath then pcall(function() self.ui:StopReadyBreath() end) end
     self:_flushSkinSave()
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
     if self.audio then self.audio:StopBGM() end

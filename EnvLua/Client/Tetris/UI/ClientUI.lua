@@ -15,6 +15,13 @@ ClientUI.__index = ClientUI
 
 local CLICK_GUARD = 0.1  -- 防点击穿透延迟（秒）
 
+-- 技能就绪图呼吸灯推荐参数：周期 1.8s，透明度 0.35~1.0，正弦曲线。
+-- 技能可用（power>0）时循环明暗；不可用时停表并隐藏（见 _syncReadyAndPower）。
+local READY_BREATH_PERIOD = 1.8
+local READY_BREATH_STEP   = 0.1
+local READY_BREATH_MIN    = 0.35
+local READY_BREATH_MAX    = 1.0
+
 local function ref(key)
     if type(key) ~= "string" or type(AssetRef) ~= "table" then return nil end
     return AssetRef[key]
@@ -93,6 +100,8 @@ function ClientUI:new(host, ps, deps)
     o._flipVictimShowing = false     -- SK08 被翻转方 flipVictimImgs 当前显示状态（本地盘驱动）
     o._lastEnergyPct = nil    -- 能量条上次写入值（避免每帧写进度条）
     o._lastReady = nil        -- 技能就绪图上次状态
+    o._readyBreathTimer = nil -- 技能就绪图呼吸灯定时器（AddTimerOnce 递归）
+    o._readyBreathGen = 0     -- 代次：stop 后旧递归回调据此拒绝续期
     -- 【诊断】登记准备界面控件，追踪每次显隐写入（确认"开始显示→后来隐藏"由哪处触发）
     local H = Config.HelpUI or {}
     if H.Panel then TRACE_IDS[H.Panel] = "HelpUI.Panel" end
@@ -1043,14 +1052,20 @@ function ClientUI:_syncEnergyBar(state)
     end
 end
 
--- 技能就绪图 + Power 槽：有 power 且目标技能就绪时点亮 ReadyImg；按钮透明度按 power 调。
+-- 技能就绪图 + Power 槽：有 power 且目标技能就绪时点亮 ReadyImg（附呼吸灯）；按钮透明度按 power 调。
 function ClientUI:_syncReadyAndPower(state)
     local S = Config.Skill or {}
     local power = state.skillPower or 0
     local ready = power > 0
     if self._lastReady ~= ready then
         self._lastReady = ready
-        if ready then self:ShowForce(S.ReadyImg) else self:HideForce(S.ReadyImg) end
+        if ready then
+            self:ShowForce(S.ReadyImg)     -- 先显示并恢复 opacity=1
+            self:_startReadyBreath(S.ReadyImg)
+        else
+            self:_stopReadyBreath()        -- 先停表，避免旧递归回调再写透明度
+            self:HideForce(S.ReadyImg)
+        end
     end
     -- Power 槽换图：按 power 数把对应槽换成满图/空图
     local slots = S.PowerSlots or {}
@@ -1058,6 +1073,49 @@ function ClientUI:_syncReadyAndPower(state)
         local key = (i <= power) and S.PowerFullImg or S.PowerEmptyImg
         if key then self:Image(sid, key) end
     end
+end
+
+-- ===== 技能就绪图呼吸灯 =====
+-- 只用 AddTimerOnce 递归推进（count=0 的 AddTimer 实测不触发）。
+-- 只写图片透明度（Opacity 走 writeWidget 数字 ID + UUID 双写），不碰 visible，
+-- 避免与 ShowForce/HideForce 的显隐 + opacity 写入打架。
+-- _readyBreathGen 代次：stop 时递增，令仍在途的旧递归回调拒绝续期，杜绝停表后复活。
+function ClientUI:_startReadyBreath(id)
+    if not id then return end
+    self:_stopReadyBreath()
+    self._readyBreathGen = (self._readyBreathGen or 0) + 1
+    local gen = self._readyBreathGen
+    local mid = (READY_BREATH_MAX + READY_BREATH_MIN) * 0.5
+    local amp = (READY_BREATH_MAX - READY_BREATH_MIN) * 0.5
+    local stepRad = (READY_BREATH_STEP / READY_BREATH_PERIOD) * math.pi * 2
+    local phase = math.pi * 0.5   -- 从最亮(1.0)起，先渐暗再渐亮
+    local function tick()
+        if self._readyBreathGen ~= gen then return end   -- 已停/已重启：旧链终止
+        phase = phase + stepRad
+        self:Opacity(id, mid + amp * math.sin(phase))
+        self._readyBreathTimer = self.host:AddTimerOnce(READY_BREATH_STEP, tick)
+    end
+    self._readyBreathTimer = self.host:AddTimerOnce(READY_BREATH_STEP, tick)
+end
+
+function ClientUI:_stopReadyBreath()
+    self._readyBreathGen = (self._readyBreathGen or 0) + 1
+    if self._readyBreathTimer then
+        pcall(function() self.host:RemoveTimer(self._readyBreathTimer) end)
+        self._readyBreathTimer = nil
+    end
+end
+
+-- 结算 / 回合结束对外入口：停掉呼吸定时器、恢复透明度并隐藏就绪图。
+-- 重置 _lastReady 使下一局首次 UpdateHUD 能重新走点亮边沿（否则缓存命中不再启动呼吸）。
+function ClientUI:StopReadyBreath()
+    self:_stopReadyBreath()
+    local id = Config.Skill and Config.Skill.ReadyImg
+    if id then
+        self:Opacity(id, 1.0)     -- 呼吸可能停在低透明度，先复位
+        self:HideForce(id)        -- 结算期间不闪
+    end
+    self._lastReady = nil
 end
 
 -- Combo 图：comboSeq 递增（真实消行）时按本次行数换图并显示，ComboImgDuration 秒后隐藏；连消刷新窗口。
@@ -1320,6 +1378,7 @@ end
 -- 结算整句显示：按当前语言取 ScoreFormat/WinnerFormat 模板拼 "名字 分数: 分数" / "胜者: 名字"。
 -- 名字缺失时回退 "?" / "YOU"；分数一律 tostring，避免 %d 传 nil 在沙箱里报错。
 function ClientUI:ShowSettle(score1, score2, winnerName, name1, name2)
+    self:StopReadyBreath()   -- 结算时必须停掉技能就绪图呼吸灯，避免残留定时器
     local S = Config.Settle or {}
     local lang = self.lang or 2
     local scoreFmt = (S.ScoreFormat and S.ScoreFormat[lang]) or "%s 分数: %s"
