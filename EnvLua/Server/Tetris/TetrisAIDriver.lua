@@ -27,6 +27,8 @@ function TetrisAIDriver:new(host, opts)
     o.tag = opts.tag or "AI"
     -- [PieceQueue] 服务端统一序列（与真人同源）；nil=回退本地随机（老路径/队列未就绪）
     o.pieceQueue = opts.pieceQueue or nil
+    -- [单人初始盘面] 与真人盘同一份 layout（按所选难度）；nil=双人/无配置，不预填。
+    o.initialLayout = opts.initialLayout or nil
     o.interval = opts.interval or 0.15        -- AI 决策/推进步长（秒）
     o.snapshotEvery = opts.snapshotEvery or 3 -- 每 N 步广播一次快照
     o.board = nil
@@ -54,7 +56,14 @@ function TetrisAIDriver:Start()
     if self.running then return end
     -- [PieceQueue] 从源头注入统一序列：Board:new 内 reset 已 fillQueue+spawn 出首块（序列[1]），
     -- 不能再额外 spawn（原第 56 行已删），否则 AI 首块变序列[2]，与真人错开一位。
-    self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0)
+    self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0, self.initialLayout)
+    -- [单人初始盘面] 与真人盘一致：预填满行按同一开关开局无分消除（不计分/不污染 combo）。
+    if self.initialLayout and self.initialLayout.AutoClearOnStart then
+        local cleared = self.board:clearLines(false)
+        if cleared and cleared > 0 then
+            print("[P3][AIDriver] 开局预填消行 " .. tostring(cleared) .. " 行（不计分）")
+        end
+    end
     self.board.index = 1
     self.board.isAI = true
     self.running = true

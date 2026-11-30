@@ -48,13 +48,16 @@ local function makeCell(color, item)
 end
 
 -- ---------------- 构造 / 重置 ----------------
-function TetrisBoard:new()
+function TetrisBoard:new(initialLayout)
     local o = setmetatable({}, self)
+    -- [单人初始盘面] 仅外部显式传入时预填（Common 配置三槽）；nil=不预填
+    o._initialLayout = initialLayout
     o:reset()
     return o
 end
 
-function TetrisBoard:reset()
+function TetrisBoard:reset(initialLayout)
+    if initialLayout ~= nil then self._initialLayout = initialLayout end
     local cfg = TetrisConfig.Board
     self.cols = cfg.Cols
     self.rows = cfg.Rows
@@ -118,17 +121,17 @@ function TetrisBoard:reset()
     self.fallingStone = false       -- 是否处于落石状态（仅落石垃圾块下落，无普通方块）
     self.stones = nil               -- 落石活动垃圾块列表 { {col=_, row=_}, ... }（已写入 grid 的垃圾格，仅跟踪位置）
 
-    self:applyInitialLayout()
+    self:applyInitialLayout(self._initialLayout)
     self:spawn()
     return self
 end
 
 -- ---------------- 初始预填版面 ----------------
--- 从 TetrisConfig.InitialLayout 读取，写入 grid[row][col]。
--- 时机：reset 末尾、spawn 之前；初始满行是否立即消除由 Game 层控制（AutoClearOnStart）。
-function TetrisBoard:applyInitialLayout()
-    local cfg = TetrisConfig.InitialLayout
-    if not cfg or not cfg.Enabled then return end
+-- 仅外部显式传入时预填（唯一配置位置在 Common 的 AI.DifficultyLevels.*.InitialLayout）。
+-- 全局 TetrisConfig.InitialLayout 已废弃，不再兜底。
+function TetrisBoard:applyInitialLayout(cfgOverride)
+    local cfg = cfgOverride or self._initialLayout
+    if type(cfg) ~= "table" or not cfg.Enabled then return end
 
     local function writeLine(r, line)
         line = line or ""

@@ -284,9 +284,14 @@ function TetrisClientBattle:Start()
 
     -- [PieceQueue] 从源头注入服务端统一序列：reset 内 fillQueue+spawn 取到的首块=序列[1]，
     -- 双方/AI 按各自游标消费，同一序号落同一种方块（Hold 多吃一块导致的错位按既定语义接受）。
-    local board = Board:new(self.pieceQueue, self.pieceQueueLen)
+    -- [单人初始盘面] 仅单人 AI 模式按所选难度预填；双人对战 aiLevelKey=nil → 空盘开局。
+    -- 配置位置：Common/TetrisConfig.lua → AI.DifficultyLevels.<Easy|Normal|Hard>.InitialLayout
+    local layout = (Config.GetInitialLayout and Config.GetInitialLayout(self.aiLevelKey)) or nil
+    self._initialLayout = layout
+    local board = Board:new(self.pieceQueue, self.pieceQueueLen, layout)
     print("[PQ][Battle] 本地盘建板 len=" .. tostring(self.pieceQueueLen or 0) ..
-        " 首块=" .. tostring(board.active and board.active.type))
+        " 首块=" .. tostring(board.active and board.active.type) ..
+        " 预填=" .. tostring(layout ~= nil) .. " 难度=" .. tostring(self.aiLevelKey))
     -- [落石修复] 注入精简 game 桩：Board:beginRockfallClear 需要 self.game 才走"特效+延迟清除+坍塌"正常路径；
     -- 客户端纪律不设完整 game（避免其它回调副作用），这里只暴露落石收尾必需的三个方法，
     -- 绑定到 localGame（在其构造后填充）。其余 Board 回调（PlayItemSound 等）保持 nil，pcall 下静默跳过。
@@ -487,6 +492,21 @@ function TetrisClientBattle:_setupMode(realCount)
     -- 这里不再改图键，避免覆盖玩家装备的皮肤图。
     print("[P5-5b] 模式确定(权威人数=" .. tostring(count) .. ") → " .. (self.isVersus and "双人" or "单人AI"))
     if self.isVersus then
+        -- [单人初始盘面] 双保险：若开局前 IsVersusMode() 判晚导致本地盘误预填，权威人数到齐后这里清掉，
+        -- 同时取消开局消行；不动 active/nextQueue，避免破坏统一下方块序列。
+        if self._initialLayout then
+            local b = self.localGame and self.localGame.board
+            if b then
+                for r = 1, b.rows do
+                    for c = 1, b.cols do b.grid[r][c] = nil end
+                end
+                b._clearFullRows = nil
+                b.pendingClearedRows = nil
+                pcall(function() self.localRenderer:Update(self.localGame:BuildRenderState()) end)
+            end
+            self._initialLayout = nil
+            print("[Init] 双人模式：已清除误预填的配置盘（空盘开局）")
+        end
         -- 双人：定期上报本地盘快照给服务端中转（带 senderKey）
         local battleRef = self
         local function reportSnapshot()
@@ -504,7 +524,9 @@ function TetrisClientBattle:_setupMode(realCount)
         -- 同时把玩家所选技能 key 传给 AI，AI 用与玩家相同的技能
         pcall(function()
             local gs = Game:GetGameState()
-            if gs then gs:CallServerFunction("P5_RequestAI", self.quality or 0.8, self.selectedSkill) end
+            if gs then
+                gs:CallServerFunction("P5_RequestAI", self.quality or 0.8, self.selectedSkill, self.aiLevelKey)
+            end
         end)
     end
 end
@@ -599,9 +621,9 @@ function TetrisClientBattle:_tryBeginFall()
     self.localGame:Start()
     print("[P4] BeginFall：loading已隐藏+盘面基底已就绪，本地盘开始下落")
     local selfRef = self
-    -- [初始消行] 对齐旧 TetrisGame:ProcessInitialClears：开局预填满行立即无分消除（不计分/不污染combo）
-    local IC = Config.InitialLayout or {}
-    if IC.Enabled and IC.AutoClearOnStart then
+    -- [初始消行] 按本次所选难度的同一份 layout 决定；双人无 layout → 不触发。
+    local IC = self._initialLayout
+    if IC and IC.Enabled and IC.AutoClearOnStart then
         self.host:AddTimerOnce(0.3, function()
             if not selfRef.running or not selfRef.localGame then return end
             local b = selfRef.localGame.board

@@ -135,32 +135,11 @@ TetrisConfig.GarbageEffect = {
     HideLocM = { X = 0, Y = 0, Z = -200 },             -- 载体归还后的停放位置（米），无可见几何
 }
 
--- ===================== 初始预填版面（开局即存在的方块） =====================
--- 让开局盘面直接带有方块，可在编辑器/配置里自由布置；预填成满行时「开局即可消除」。
--- 时机：Board:reset() 末尾、方块 spawn() 之前写入 grid；是否立即消除由 AutoClearOnStart 控制。
-TetrisConfig.InitialLayout = {
-    -- 总开关：false = 完全不预填（等同原版）；true = 按下面数据预填。
-    Enabled = true,
-    -- 开局自动消除初始满行（播放下落动画，且不计分/不污染 combo 等级）。
-    -- false = 保留预填满行，直到玩家第一次锁定方块（lockPiece 的 clearLines）才消除。
-    AutoClearOnStart = true,
-
-    -- 预填数据（两种写法可同时用，都会叠加写入 grid）：
-    --   Rows  ：数组，索引 1 = 顶行，#Rows = 底行，每行字符串 = Cols 个字符。
-    --   ByRow ：字典 {[row]=str}，按行号精确预填（1=顶，Rows=底），只写有内容的行即可。
-    -- 字符含义：'.' = 空，'1'~'7' = 方块颜色/类型（见 PieceType），'8' = 垃圾块。
-    -- 注意：预填块请避免占据顶部 1~4 行（方块从顶行 spawn），否则开局会因无法生成而直接结束。
-    Rows = nil,
-    ByRow = {
-        -- 取消下行注释 = 底行填满，开局立刻消除（演示「初始就能消除」）：
-        --[20] = "1111.11111",
-        -- 例：第 19 行局部填充（开头 1、末尾两格）：
-         --[19] = "1.......11",
-        -- 多行同消（四连消）示例：
-        --   [20] = "1111111.11", [19] = "111.111111", [18] = "111.111111", [17] = "1111111.11",
-              [20] = "1111111.11", [19] = "1111111.11", [18] = "1111111.11", [17] = "1111111.1.",
-    },
-}
+-- ===================== 初始预填版面（已迁移） =====================
+-- 旧的全局 TetrisConfig.InitialLayout 已废弃：现在只有【单人 AI 模式】按所选难度预填，
+-- 3 个配置位置在下方 TetrisConfig.AI.DifficultyLevels.Easy/Normal/Hard.InitialLayout。
+-- 双人对战永远不预填（空盘开局）。保留此空壳仅为兼容旧代码读取，Board 不再读它。
+TetrisConfig.InitialLayout = { Enabled = false, AutoClearOnStart = false }
 
 -- ===================== 方块（四格骨牌） =====================
 -- 7 种标准 Tetromino，spawn 形态用 0/1 矩阵表示（1 = 占位）。
@@ -1705,12 +1684,49 @@ TetrisConfig.AI = {
     -- Name：该难度 AI 在结算/对局中显示的角色名（玩家盘显示真实玩家名，AI 盘显示此名）。
     -- 多语言：Name = {zh, en, ar}，顺序与 LangKeys 一致；取名字用 TetrisClient:GetAIName() 按当前语言解析。
     DefaultDifficulty = "Normal",
+    -- ===== 单人初始盘面：3 个配置位置（Easy / Normal / Hard）=====
+    -- 仅单人 AI 模式生效：真人与 AI 双方盘都按所选难度预填；双人 PVP 完全不预填（空盘开局）。
+    -- 字段：Enabled=是否预填；AutoClearOnStart=开局无分消除预填满行（双方一致）；
+    -- Rows=数组(索引1=顶行)；ByRow=字典 {[row]=字符串}，行号 1=顶、Board.Rows=20=底。
+    -- 字符串每字符一列：'.'=空，'1'~'7'=方块色，'8'=垃圾块，'9'~'12'=道具块；避免占用顶部 1~4 行（spawn 区）。
+    -- 三份当前都填入旧测试盘面作占位，直接改各自的 ByRow 即可。
     DifficultyLevels = {
-        Easy   = { Quality = 0.55, Name = { "小白", "Beginner", "مبتدئ" } },
-        Normal = { Quality = 0.80, Name = { "强敌", "Strong Opponent", "خصم قوي" } },
-        Hard   = { Quality = 1.00, Name = { "大师", "Master", "خبير" } },
+        Easy = {
+            Quality = 0.55,
+            Name = { "小白", "Beginner", "مبتدئ" },
+            InitialLayout = {
+                Enabled = true, AutoClearOnStart = true, Rows = nil,
+                ByRow = { [20] = "1111111.11" },
+            },
+        },
+        Normal = {
+            Quality = 0.80,
+            Name = { "强敌", "Strong Opponent", "خصم قوي" },
+            InitialLayout = {
+                Enabled = true, AutoClearOnStart = true, Rows = nil,
+                ByRow = { [20] = "1111111.11", [19] = "1111111.11" },
+            },
+        },
+        Hard = {
+            Quality = 1.00,
+            Name = { "大师", "Master", "خبير" },
+            InitialLayout = {
+                Enabled = true, AutoClearOnStart = true, Rows = nil,
+                ByRow = { [20] = "1111111.11", [19] = "1111111.11", [18] = "1111111.11", [17] = "1111111.1." },
+            },
+        },
     },
 }
+
+-- 单人按难度 key 取初始盘面配置；双人/未知难度返回 nil（=不预填）。双端共享此函数。
+function TetrisConfig.GetInitialLayout(key)
+    local levels = TetrisConfig.AI and TetrisConfig.AI.DifficultyLevels
+    local level = (key ~= nil and levels and levels[key]) or nil
+    if type(level) ~= "table" then return nil end
+    local cfg = level.InitialLayout
+    if type(cfg) ~= "table" or not cfg.Enabled then return nil end
+    return cfg
+end
 
 -- ===================== 结算界面 =====================
 -- 一方失败 / 时间到 / 提前触发 时，给全体玩家弹出结算面板并显示分数。

@@ -48,8 +48,11 @@ local function makeCell(color, item)
 end
 
 -- ---------------- 构造 / 重置 ----------------
-function TetrisBoard:new(externalQueue, externalQueueLen)
+function TetrisBoard:new(externalQueue, externalQueueLen, initialLayout)
     local o = setmetatable({}, self)
+    -- [单人初始盘面] 外部显式传入所选难度的 InitialLayout；nil=不预填（双人/旧调用方）
+    o._initialLayout = initialLayout
+
     -- [PieceQueue] 服务端统一下发的序号序列：必须在 reset 之前注入——
     -- reset 内 fillQueue() 取 3 个 + spawn() 取 1 个并补 1 个，共 4 次 nextPieceType 都走同一游标，
     -- 于是 active=序列[1]、nextQueue={序列[2],序列[3],序列[4]}，双方/AI 首块与预览天然对齐。
@@ -62,7 +65,8 @@ function TetrisBoard:new(externalQueue, externalQueueLen)
     return o
 end
 
-function TetrisBoard:reset()
+function TetrisBoard:reset(initialLayout)
+    if initialLayout ~= nil then self._initialLayout = initialLayout end
     local cfg = TetrisConfig.Board
     self.cols = cfg.Cols
     self.rows = cfg.Rows
@@ -127,17 +131,18 @@ function TetrisBoard:reset()
     self.fallingStone = false       -- 是否处于落石状态（仅落石垃圾块下落，无普通方块）
     self.stones = nil               -- 落石活动垃圾块列表 { {col=_, row=_}, ... }（已写入 grid 的垃圾格，仅跟踪位置）
 
-    self:applyInitialLayout()
+    self:applyInitialLayout(self._initialLayout)
     self:spawn()
     return self
 end
 
 -- ---------------- 初始预填版面 ----------------
--- 从 TetrisConfig.InitialLayout 读取，写入 grid[row][col]。
--- 时机：reset 末尾、spawn 之前；初始满行是否立即消除由 Game 层控制（AutoClearOnStart）。
-function TetrisBoard:applyInitialLayout()
-    local cfg = TetrisConfig.InitialLayout
-    if not cfg or not cfg.Enabled then return end
+-- 只在外部（单人 AI 模式）显式传入时预填：new(layout)/reset(layout)/applyInitialLayout(layout)。
+-- 双人、影子盘旧调用不传 layout → 空盘开局。全局 TetrisConfig.InitialLayout 已废弃，不再兜底。
+-- 时机：reset 末尾、spawn 之前；初始满行是否立即消除由 Game 层按同一 layout 的 AutoClearOnStart 控制。
+function TetrisBoard:applyInitialLayout(cfgOverride)
+    local cfg = cfgOverride or self._initialLayout
+    if type(cfg) ~= "table" or not cfg.Enabled then return end
 
     local function writeLine(r, line)
         line = line or ""

@@ -850,6 +850,8 @@ function ClassicGameState:StartAI()
             skillKey = self._aiSkillKey,          -- AI 用与玩家相同的技能
             tag = "AI-P3", interval = 0.1, snapshotEvery = 1,
             pieceQueue = self._pieceQueue,        -- [PieceQueue] 与真人同源序列；nil 时 AI 回退本地随机
+            -- [单人初始盘面] 与真人盘同一份配置，AI 盘按所选难度预填；双人 nil 不预填。
+            initialLayout = (TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(self._aiLevelKey)) or nil,
         })
         self._p3Driver:Start()
         return self._p3Driver
@@ -1175,10 +1177,19 @@ function ClassicGameState:Auth_Piece(playerKey, seq, pieceType, rot, x, y)
     end
     if seq <= (slot.seq or 0) then return end   -- 去重/乱序：只接受该玩家严格递增 seq
     if not slot.board then
+        -- [单人初始盘面] 权威影子盘必须与客户端真人盘同起点：按所选难度预填，并按同一开关做开局无分消除，
+        -- 否则客户端已消掉的满行会在影子盘里残留、下一次落块被误判消行导致权威分数对不上。双人不传 layout。
+        local initLayout = (TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(self._aiLevelKey)) or nil
         local okNew, b = pcall(function()
-            local nb = Board:new()
+            local nb = Board:new(nil, nil, initLayout)
             nb.isAI = false
             nb.suppressTopOut = true   -- 影子盘内部 spawn 的随机块不判 over，权威 over 由 Auth_TopOut 显式给
+            if initLayout and initLayout.AutoClearOnStart then
+                local cleared = nb:clearLines(false)
+                if cleared and cleared > 0 then
+                    print("[Auth][Server/GS] 影子盘开局预填消行 " .. tostring(cleared) .. " 行（不计分）")
+                end
+            end
             return nb
         end)
         if not okNew or not b then
@@ -1642,7 +1653,7 @@ function ClassicGameState:P5_RequestLeaderboard()
 end
 
 -- ===== P5-5b：单人请求启动 AI =====
-function ClassicGameState:P5_RequestAI(quality, skillKey)
+function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
     local playerCount = 0
     pcall(function()
         local ps = Game:GetAllPlayerStates()
@@ -1653,10 +1664,18 @@ function ClassicGameState:P5_RequestAI(quality, skillKey)
     self._bgImageKey = (q <= 0.6 and "Easy") or (q <= 0.9 and "Normal") or "Hard"
     if playerCount >= 2 then
         self._bgImageKey = "Human"
+        self._aiLevelKey = nil   -- 双人绝不预填，也清掉上一局可能残留的单人难度
         print("[P5][Server/GS] P5_RequestAI 忽略：当前是双人模式(" .. tostring(playerCount) .. "人)")
     else
+        -- [单人初始盘面] 难度 key 决定 AI 盘与权威影子盘的预填配置；未知 key 不预填。
+        if TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(difficultyKey) then
+            self._aiLevelKey = difficultyKey
+        else
+            self._aiLevelKey = nil
+        end
         print("[P5][Server/GS] P5_RequestAI 单人模式，启动 AI quality=" .. tostring(q) ..
-            " skillKey=" .. tostring(skillKey) .. " bgKey=" .. tostring(self._bgImageKey))
+            " skillKey=" .. tostring(skillKey) .. " bgKey=" .. tostring(self._bgImageKey) ..
+            " 难度=" .. tostring(self._aiLevelKey))
         self._aiQuality = q
         self._aiSkillKey = skillKey  -- AI 用与玩家相同的技能
         self:StartAI()
@@ -1670,6 +1689,9 @@ end
 -- ===== P5-5b：双人快照中转（广播给所有客户端；客户端按 senderKey 过滤自己）=====
 function ClassicGameState:P5_ReportSnapshot(snap)
     if type(snap) ~= "table" then return end
+    -- [单人初始盘面] 只有双人客户端会上报这份快照：收到即确认本局是 PVP，
+    -- 清掉可能残留的单人难度 key，保证权威影子盘按空盘重建、绝不预填测试盘面。
+    self._aiLevelKey = nil
     local okSend, err = pcall(function()
         self:CallClientFunctionMulticast("P5_OpponentSnapshot", snap)
     end)

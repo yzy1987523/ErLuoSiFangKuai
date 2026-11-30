@@ -111,32 +111,11 @@ TetrisConfig.GarbageEffect = {
     HideLocM = { X = 0, Y = 0, Z = -200 },             -- 载体归还后的停放位置（米），无可见几何
 }
 
--- ===================== 初始预填版面（开局即存在的方块） =====================
--- 让开局盘面直接带有方块，可在编辑器/配置里自由布置；预填成满行时「开局即可消除」。
--- 时机：Board:reset() 末尾、方块 spawn() 之前写入 grid；是否立即消除由 AutoClearOnStart 控制。
-TetrisConfig.InitialLayout = {
-    -- 总开关：false = 完全不预填（等同原版）；true = 按下面数据预填。
-    Enabled = true,
-    -- 开局自动消除初始满行（播放下落动画，且不计分/不污染 combo 等级）。
-    -- false = 保留预填满行，直到玩家第一次锁定方块（lockPiece 的 clearLines）才消除。
-    AutoClearOnStart = true,
-
-    -- 预填数据（两种写法可同时用，都会叠加写入 grid）：
-    --   Rows  ：数组，索引 1 = 顶行，#Rows = 底行，每行字符串 = Cols 个字符。
-    --   ByRow ：字典 {[row]=str}，按行号精确预填（1=顶，Rows=底），只写有内容的行即可。
-    -- 字符含义：'.' = 空，'1'~'7' = 方块颜色/类型（见 PieceType），'8' = 垃圾块。
-    -- 注意：预填块请避免占据顶部 1~4 行（方块从顶行 spawn），否则开局会因无法生成而直接结束。
-    Rows = nil,
-    ByRow = {
-        -- 取消下行注释 = 底行填满，开局立刻消除（演示「初始就能消除」）：
-        --[20] = "1111.11111",
-        -- 例：第 19 行局部填充（开头 1、末尾两格）：
-         --[19] = "1.......11",
-        -- 多行同消（四连消）示例：
-        --   [20] = "1111111.11", [19] = "111.111111", [18] = "111.111111", [17] = "1111111.11",
-            --   [20] = "1111111.11", [19] = "1111111.11", [18] = "1111111.11", [17] = "1111111.11",
-    },
-}
+-- ===================== 初始预填版面（已迁移） =====================
+-- 旧的全局 TetrisConfig.InitialLayout 已废弃。唯一的 3 个配置位置在 Common 配置：
+-- EnvLua/Common/Tetris/TetrisConfig.lua → TetrisConfig.AI.DifficultyLevels.Easy/Normal/Hard.InitialLayout
+-- （服务端 AI 盘/权威影子盘也读 Common 那份，无需在此重复填写）。双人对战不预填。
+TetrisConfig.InitialLayout = { Enabled = false, AutoClearOnStart = false }
 
 -- ===================== 方块（四格骨牌） =====================
 -- 7 种标准 Tetromino，spawn 形态用 0/1 矩阵表示（1 = 占位）。

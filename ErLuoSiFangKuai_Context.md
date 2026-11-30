@@ -374,3 +374,9 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **成就统计**：Battle 在 `ApplyAction` 包装里数技能释放（`_skillUsedCount`），`onClearFx` 里数四消（`_quadCount`），`_settle` 经 onSettle 第4参 stats 传 TetrisClient，final 时 `P5_ReportMatchStats` 上报服务端。
 - **待实跑**：初始发放只发一次、签到防同日重复/7天封顶、有效PVP经验与统计、升级/成就发 OwnedItems、押注扣豆托管与派彩、皮肤只记数据不生效。重点看日志 `[Eco]` 前缀；**若 CustomSaveAPI 真机返回 false 或快照回传失败，优先查 RPC 白名单与 table 跨端参数**。
 
+## 单人初始盘面按 AI 难度三槽配置（2026-11-30，已部署待实跑）
+- **需求口径（用户确认）**：只在单人 AI 模式用配置盘，且**真人与 AI 双方盘都用同一份**；双人 PVP 完全不走测试盘面（空盘开局）。
+- **唯一配置位置**：`EnvLua/Common/Tetris/TetrisConfig.lua` → `TetrisConfig.AI.DifficultyLevels.Easy/Normal/Hard.InitialLayout`（三份当前都填了旧测试盘面 `ByRow` 作占位，用户自行改）。字段 `Enabled/AutoClearOnStart/Rows/ByRow` 语义不变；取配置统一走 `TetrisConfig.GetInitialLayout(key)`（key 非三档或 Enabled=false → nil = 不预填）。Server 配置里的旧全局 `InitialLayout` 只留 `Enabled=false` 兼容空壳。
+- **数据流**：客户端 `TetrisClient:_startBattle` 双人时把 `battle.aiLevelKey` 强制置 nil → `TetrisClientBattle:Start` 本地盘 `Board:new(queue,len,layout)` → `_tryBeginFall` 按同一 layout 的 `AutoClearOnStart` 无分消行；单人 `_setupMode` 把难度 key 作为 `P5_RequestAI(quality,skillKey,difficultyKey)` 第 3 参上报 → 服务端缓存 `_aiLevelKey` → `StartAI` 把 layout 传给 `TetrisAIDriver`（AI 盘 `Board:new(queue,len,layout)` + 同样开局无分消行）；权威影子盘 `Auth_Piece` 首次创建时按同一 layout 预填并做同样开局消行，避免权威分数对账错位。Board 改造：`new/reset/applyInitialLayout` 支持可选 layout 参数，**不再读全局 config 兜底**。
+- **验证状态**：8 个改动文件 Lua 块配对/括号计数与 HEAD 基线 delta=0（无 Lua 解释器，未做真机实跑）。**待实跑**：单人选 Easy/Normal/Hard 应看到各自配置盘、双方一致；双人开局空盘；`[PQ][Battle] 预填=true/false`、`[P5][Server/GS] P5_RequestAI ... 难度=`、`[P3][AIDriver] 开局预填消行`、`[Auth][Server/GS] 影子盘开局预填消行` 日志；确认 `[Auth][Client][WARN] 权威不一致` 不因预填而出现。
+

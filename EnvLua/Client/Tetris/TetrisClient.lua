@@ -1225,7 +1225,12 @@ function TetrisClient:_startBattle()
         -- 难度传给 AI（单人时 Battle 会用服务端 AI，难度影响 quality）
         self.battle.quality = self.aiQuality or 0.8
         self.battle.aiName = self:GetAIName()
-        self.battle.aiLevelKey = self.aiLevelKey   -- [AI 头像] Easy/Normal/Hard → head_ai_0/1/2
+        -- [单人初始盘面] 双人强制清空难度 key：既不预填测试盘面，也不会误把上次单人的难度传给服务端。
+        if self:IsVersusMode() then
+            self.battle.aiLevelKey = nil
+        else
+            self.battle.aiLevelKey = self.aiLevelKey   -- [AI 头像] Easy/Normal/Hard → head_ai_0/1/2
+        end
         -- [技能修复] 把选中的技能 key 传给 Battle → ClientGame:SetSkills + ClientInput（否则技能全部不可用）
         self.battle.selectedSkill = self.selectedSkill
         -- [音效修复] 把 AudioManager 传给 Battle → ClientGame（消行/Combo/技能/道具音效）
