@@ -110,7 +110,16 @@ SkinConfig.DefaultBlockSkinDressImageKey = "23_ImagePreset_181440923628549"
 -- 背景/头像默认外观（Lv1 不是具名头像/背景，原本没有专用图）；
 -- 这里复用活动工程已注册的资源作装扮界面示意图，等注册专用默认图后替换即可。
 SkinConfig.DefaultBackgroundDressImageKey = "23_ImagePreset_181441388672421"  -- Normal 背景图
-SkinConfig.DefaultAvatarDressImageKey     = "23_ImagePreset_181442811470122"  -- 银发花冠长者头像（暂示意）
+SkinConfig.DefaultAvatarDressImageKey     = "23_ImagePreset_181442811470122"  -- head_0：默认头像
+
+-- 装扮界面头像展示顺序：head_0 已由 DefaultAvatarDressImageKey 作为默认项，不再重复列出。
+-- 其余按活动工程 ImagePreset 的 head_N 编号升序；head_18 当前不存在，故 17 后直接到 19。
+-- 仅影响装扮界面排列；item.id / 名字 / 获取条件 / 局内头像映射都不变。
+SkinConfig.AvatarHeadOrder = {
+    15, 25, 31, 32, 33, 34, 35, 36, 37,  -- head_1 ~ head_9
+    16, 17, 18, 19, 20, 21, 22, 23,       -- head_10 ~ head_17
+    24, 26, 27, 28, 29, 30,               -- head_19 ~ head_24
+}
 
 -- 棋盘图按档位序号索引（0=默认 1=银 2=冰 3=金 4=军事 5=赛博）；
 -- 需注册 + update preset 后 AssetRef[SkinConfig.BoardImageKeys[i]] 才可用。

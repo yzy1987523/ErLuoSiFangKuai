@@ -108,6 +108,15 @@ local function imageKeyOf(item)
     if item.imageKey and item.imageKey ~= "" then return item.imageKey end
     return nil
 end
+-- 头像 Tab：按 SkinConfig.AvatarHeadOrder 的次序展示，未列入的项回退按 id 排序。
+local function avatarOrderIndex(item)
+    local order = SkinConfig and SkinConfig.AvatarHeadOrder
+    if type(order) ~= "table" or not item then return nil end
+    for i, id in ipairs(order) do
+        if id == (item.id or 0) then return i end
+    end
+    return nil
+end
 local function typeList(t)
     if not SkinConfig or not SkinConfig.TypeItems then return {} end
     local map = SkinConfig.TypeItems[TYPE_TO_SKIN[t] or ""]
@@ -130,15 +139,30 @@ local function typeList(t)
     end
     for _, item in pairs(map) do
         -- 没有对应展示图的皮肤不在装扮界面出现（当前：头像 38~40、背景 46）。
-        -- 签到/成长奖励走 TetrisSignInConfig / TetrisProgressConfig 独立配置，不受此过滤影响。
-        if imageKeyOf(item) then out[#out + 1] = item end
+        -- 头像 head_0 已由 out[1] 提供，跳过同样指向 head_0 的项，避免默认图重复。
+        local key = imageKeyOf(item)
+        if key then
+            local isAvatarDefaultImage = (t == 4 and SkinConfig.DefaultAvatarDressImageKey and
+                key == SkinConfig.DefaultAvatarDressImageKey)
+            if not isAvatarDefaultImage then out[#out + 1] = item end
+        end
     end
     if out[1] and out[1].isDefault then
-        -- 默认项固定在首位，其余按 id 排序
+        -- 默认项固定在首位；头像 Tab 按 head_N 顺序，其余分类仍按 id 排序
         local defaultItem = out[1]
         local rest = {}
         for i = 2, #out do rest[#rest + 1] = out[i] end
-        table.sort(rest, function(a, b) return (a.id or 0) < (b.id or 0) end)
+        if t == 4 and type(SkinConfig.AvatarHeadOrder) == "table" then
+            table.sort(rest, function(a, b)
+                local ia, ib = avatarOrderIndex(a), avatarOrderIndex(b)
+                if ia and ib then return ia < ib end
+                if ia then return true end
+                if ib then return false end
+                return (a.id or 0) < (b.id or 0)
+            end)
+        else
+            table.sort(rest, function(a, b) return (a.id or 0) < (b.id or 0) end)
+        end
         out = { defaultItem }
         for _, item in ipairs(rest) do out[#out + 1] = item end
     else
