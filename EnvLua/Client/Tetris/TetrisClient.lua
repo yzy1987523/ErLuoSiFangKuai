@@ -400,6 +400,25 @@ function TetrisClient:_requestUnlockByBeans(item)
     print("[Eco][Client] 欢乐豆解锁请求已发 key=" .. tostring(self.selfKey) .. " id=" .. tostring(itemId))
 end
 
+-- [Shop] 开始界面 addicon：只请求服务端打开官方商城购买弹窗。
+-- 购买由官方商城处理；购买成功后的 +1000 Beans 由服务端 PropPurchased 事件权威发放。
+function TetrisClient:_requestOpenBeanShop()
+    if (self.selfKey or 0) <= 0 then
+        local ps = self:_resolveLocalPs()
+        if ps then self:_applyLocalPs(ps, "shop") end
+    end
+    local okGs, gs = pcall(function() return Game:GetGameState() end)
+    if not okGs or not gs then
+        print("[Shop][Client][WARN] GameState 未就绪，打开商城请求放弃")
+        return
+    end
+    local ok, sent = pcall(function()
+        return gs:CallServerFunction("P11_OpenBeanShop", self.selfKey or 0)
+    end)
+    print("[Shop][Client] 请求打开官方商城 key=" .. tostring(self.selfKey or 0) ..
+        " ok=" .. tostring(ok) .. " sent=" .. tostring(sent))
+end
+
 -- ===== 初始化（OnStart） =====
 -- [双人修复 2026-11-20] 解析本地玩家 PlayerState。
 -- 首选 WoWGameplayStatics.GetLocalPlayerState（LuaHint @realm Both，语义明确=本地玩家）；
@@ -598,6 +617,9 @@ function TetrisClient:Init()
         end,
         onSkin = function()
             if selfRef._openSkinPanel then selfRef:_openSkinPanel() end
+        end,
+        onBuyBeans = function()
+            selfRef:_requestOpenBeanShop()
         end,
     })
     if self.ui then self.ui.startPanelDynamic = self.startPanel:HasDynamicPanel() end

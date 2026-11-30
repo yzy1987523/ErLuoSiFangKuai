@@ -29,6 +29,15 @@ local DIAG_SKIP_SAVE = false
 -- [经济系统] 服务端权威模块（存档/签到/等级/成就/押注托管派彩）
 local okEco, EconomyServer = pcall(require, "EnvLua.Server.Economy.EconomyServer")
 if not okEco then EconomyServer = nil print("[Eco][WARN] EconomyServer 加载失败: " .. tostring(EconomyServer)) end
+-- [Shop] 官方商城 API（ServerOnly）+ 购买成功事件 ID（唯一真相来源 RcEventIdDefine）
+pcall(require, "EnvLua.Core.LuaHint.PropShopAPI")
+pcall(require, "EnvLua.Core.Define.RcEventIdDefine")
+local EV_PROP_PURCHASED = (type(RcEventIdDefine) == "table" and RcEventIdDefine.PropPurchased) or 230000
+local BEAN_PROP_KEY = "40_PropPreset_1"
+local function beanPropId()
+    if type(PropPreset) ~= "table" then return nil end
+    return PropPreset[BEAN_PROP_KEY]
+end
 local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")  -- [Skin] 换皮存档字段 key
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
@@ -680,8 +689,20 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P5_ReportMatchStats")   -- [Eco] 最终结算上报本场统计（无技能胜/四消）
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
+        self:RegisterServerFunction("P11_OpenBeanShop")      -- [Shop] 开始界面入口：服务端打开官方购买弹窗
     end)
     print("[P0][Server/GS] RegisterServerFunction = " .. tostring(okReg) .. " " .. tostring(errReg))
+
+    -- [Shop] 购买成功事件在服务端监听：@listen PlayerState=nil，@output PlayerState, PropID。
+    -- 开始界面购买可能早于 OnRoundStart，故在 BeginPlay 注册；AddVPEvent 由 Release 自动清理。
+    if not self._shopPurchaseRegistered then
+        self._shopPurchaseRegistered = true
+        local okEv, errEv = pcall(function()
+            self:AddVPEvent(EV_PROP_PURCHASED, self._onPropPurchased, self, nil)
+        end)
+        print("[Shop][Server/GS] PropPurchased 监听注册 event=" .. tostring(EV_PROP_PURCHASED) ..
+            " ok=" .. tostring(okEv) .. (okEv and "" or (" err=" .. tostring(errEv))))
+    end
 
     -- 2) 正确版远景背景挂件：加载期（BeginPlay）即基于出生点装置生成（与 TetrisMatch:Init 同流程）。
     self:_initBackgroundWidgets()
@@ -1533,6 +1554,57 @@ function ClassicGameState:P10_UnlockByBeans(key, itemId)
     local ps = findPlayerStateByKey(key)
     if not ps then return end
     pcall(EconomyServer.UnlockByBeans, self, ps, key, itemId)
+end
+
+-- [Shop] 官方商城购买成功：服务端是唯一加豆点。PropID 取 PropPreset["40_PropPreset_1"]，
+-- 不读黑板 CustomInt1；非欢乐豆购买只打日志，不加豆。
+function ClassicGameState:_onPropPurchased(ps, propID)
+    local key = nil
+    if ps and type(ps.GetPlayerKey) == "function" then
+        local ok, k = pcall(function() return ps:GetPlayerKey() end)
+        if ok then key = tonumber(k) end
+    end
+    local pid = tonumber(propID) or 0
+    local targetId = beanPropId()
+    print("[Eco][Shop] PropPurchased key=" .. tostring(key) .. " propID=" .. tostring(pid) ..
+        " target=" .. tostring(targetId))
+    if targetId == nil then
+        print("[Eco][Shop][WARN] PropPreset 未注入，查找 key=" .. BEAN_PROP_KEY .. " 失败")
+        return
+    end
+    if pid ~= tonumber(targetId) then return end
+    if not EconomyServer or not ps or not key or key <= 0 then
+        print("[Eco][Shop][WARN] 加豆跳过：EconomyServer/ps/key 无效 key=" .. tostring(key))
+        return
+    end
+    local ok, err = pcall(EconomyServer.GrantBeans, self, ps, key, 1000, "shop_purchase")
+    if not ok then
+        print("[Eco][Shop][WARN] GrantBeans 调用失败 key=" .. tostring(key) .. " err=" .. tostring(err))
+    end
+end
+
+-- [Shop] 开始界面 addicon → C→S RPC → 服务端打开官方商城「欢乐豆」购买弹窗。
+-- 价格校验/扣 WOW币/发货都由官方商城完成；Lua 只负责拉起弹窗与购买成功后的 Beans 记账。
+function ClassicGameState:P11_OpenBeanShop(key)
+    local k = tonumber(key) or 0
+    local ps = findPlayerStateByKey(k)
+    if not ps then
+        print("[Shop][Server/GS][WARN] 打开商城找不到玩家 key=" .. tostring(k))
+        return
+    end
+    local targetId = beanPropId()
+    if targetId == nil then
+        print("[Shop][Server/GS][WARN] PropPreset 未注入，查找 key=" .. BEAN_PROP_KEY .. " 失败")
+        return
+    end
+    if type(PropShopAPI) ~= "table" or type(PropShopAPI.ShowTargetProp) ~= "function" then
+        print("[Shop][Server/GS][WARN] PropShopAPI.ShowTargetProp 不可用")
+        return
+    end
+    local ok, err = pcall(PropShopAPI.ShowTargetProp, ps, targetId)
+    print("[Shop][Server/GS] 打开欢乐豆购买弹窗 key=" .. tostring(k) ..
+        " propID=" .. tostring(targetId) .. " ok=" .. tostring(ok) ..
+        (ok and "" or (" err=" .. tostring(err))))
 end
 
 -- ===== P5：排行榜读取（GetTopN → S2C 回传）=====

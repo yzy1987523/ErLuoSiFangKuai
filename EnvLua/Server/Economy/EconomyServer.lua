@@ -193,6 +193,23 @@ local function ensureInit(ps, ctx)
     return true
 end
 
+-- [Shop] 官方商城购买成功后的服务端加豆：唯一入口，不读黑板 CustomInt1。
+function EconomyServer.GrantBeans(gs, ps, key, amount, reason)
+    if type(CustomSaveAPI) ~= "table" then return false end
+    amount = math.floor(num(amount))
+    if amount <= 0 then return false end
+    local ctx = readAll(ps)
+    if ensureInit(ps, ctx) then
+        print("[Eco][Shop] key=" .. tostring(key) .. " 初始发放已补发")
+    end
+    ctx.Beans = math.max(0, num(ctx.Beans)) + amount
+    writeAll(ps, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    print("[Eco][Shop] key=" .. tostring(key) .. " reason=" .. tostring(reason) ..
+        " +" .. tostring(amount) .. " beans=" .. tostring(ctx.Beans))
+    return ctx, true
+end
+
 -- [临时测试开关 2026-11-29] 强制测试值 Exp=30 / PvPTotal=25 / SignDay=7（登录7天，每次进游戏重置 SignClaimed=0 未领）
 local DIAG_FORCE_TEST_ECO = true
 

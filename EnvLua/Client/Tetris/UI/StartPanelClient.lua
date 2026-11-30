@@ -7,7 +7,7 @@
 -- 资源层级（控件名来自结构图）：
 --   start > Background / 图层1 / startpanel_title
 --         > startpanel_startbtn / startbtn_0 / startbtn_1 / startbtn_2 / startbtn_3
---         > startbtn_zb / startbtn_qd / startbtn_cj
+--         > startbtn_zb / startbtn_qd / startbtn_cj / addicon
 --         > dou Group > dou / dou_value
 --
 -- 权威 API（逐项核对 Core）：
@@ -42,6 +42,7 @@ local BTNS = {
     { name = "startbtn_zb", key = "onSkin" },
     { name = "startbtn_qd", key = "onSign" },
     { name = "startbtn_cj", key = "onAchieve" },
+    { name = "addicon", key = "onBuyBeans" },
 }
 
 -- 资源 key：新路径读 PanelClientKey（51_UMGPreset_CustomAsset），
