@@ -27,7 +27,7 @@
 -- 设计：
 --   - 表头/提示文案复用 Config.LangUI.Contents 既有条目（按 texts[1] 查三语）。
 --   - 10 行数据由 deps.onData 回调里的 SetEntries 写入；Open 时先清空。
---   - dou/win 是两个榜页签，各自展开一张选中标记图；目前只有胜场榜数据，豆榜切页只切标记。
+--   - dou/win 是两个榜页签，各自展开一张选中标记图；胜场榜/豆数榜数据由同一 RPC 回传，切页切数据。
 --   - 资源未注册（AssetRef[key]=nil）时回退旧预置面板（ClientUI:OpenLeaderboard/...）。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
@@ -101,7 +101,7 @@ function RankPanelClient:new(host, deps)
     o.widgets = {}
     o.rows = {}
     o.visible = false
-    o.tab = "win"   -- 默认胜场榜（当前唯一有数据的榜）
+    o.tab = "win"   -- 默认胜场榜
     return o
 end
 
@@ -168,7 +168,7 @@ function RankPanelClient:_showAll()
             pcall(function() w:SetOpacity(1.0) end)
         end
     end
-    self:SetEntries(self.entries)
+    self:SetEntries(self._winEntries, self._beanEntries)
     self:_applyTab()   -- 内部会调 RefreshLang（标题图 + 表头/提示）
 end
 
@@ -217,16 +217,28 @@ function RankPanelClient:_applyTab()
     self:RefreshLang()   -- 页签切换时第 3 列与提示同步变化
 end
 
--- 清空/填充 10 行（entries 为 1 基列表；控件名 rank_line_*_0~9 为 0 基）
-function RankPanelClient:SetEntries(entries)
-    self.entries = entries
-    if self.tab == "win" then self._winEntries = entries end   -- 缓存胜场数据供切页恢复
+-- 填充 10 行（两个 1 基列表：胜场榜 / 豆数榜；控件名 rank_line_*_0~9 为 0 基）
+-- 传 nil 表示本榜数据暂未到达：保留上次缓存，不清空。
+function RankPanelClient:SetEntries(winEntries, beanEntries)
+    if winEntries ~= nil then self._winEntries = winEntries end
+    if beanEntries ~= nil then self._beanEntries = beanEntries end
+    self.entries = (self.tab == "dou") and self._beanEntries or self._winEntries
     for i = 0, 9 do
-        local e = entries and entries[i + 1]
+        local e = self.entries and self.entries[i + 1]
         local nw = self.widgets["rank_line_name_" .. i]
         local sw = self.widgets["rank_line_score_" .. i]
         if nw then pcall(function() nw:SetTextContent(e and e.Name or "") end) end
         if sw then pcall(function() sw:SetTextContent(e and tostring(e.Value) or "") end) end
+    end
+end
+
+-- 打开面板时先清屏，等 P5_LeaderboardData 到达后由 SetEntries 填入；不动缓存。
+function RankPanelClient:ClearRows()
+    for i = 0, 9 do
+        local nw = self.widgets["rank_line_name_" .. i]
+        local sw = self.widgets["rank_line_score_" .. i]
+        if nw then pcall(function() nw:SetTextContent("") end) end
+        if sw then pcall(function() sw:SetTextContent("") end) end
     end
 end
 
@@ -250,14 +262,13 @@ function RankPanelClient:_build()
     self:_bindButton(DOU_BTN, function()
         self.tab = "dou"
         self:_applyTab()
-        self:SetEntries(nil)   -- 豆榜数据待接入：先清空，避免复用胜场数据
+        self:SetEntries()   -- 按页签选豆数榜缓存
         print("[RankPanel] 切豆榜 dou")
     end)
     self:_bindButton(WIN_BTN, function()
         self.tab = "win"
         self:_applyTab()
-        self:SetEntries(self._winEntries)   -- 切回胜场榜恢复数据
-        if self.deps.onWin then self.deps.onWin() end
+        self:SetEntries()   -- 按页签选胜场榜缓存
         print("[RankPanel] 切胜场榜 win")
     end)
 end

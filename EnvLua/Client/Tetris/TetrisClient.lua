@@ -279,7 +279,7 @@ function TetrisClient:_requestEco(tries)
     end
 end
 
--- 服务端全量快照回传：写入客户端存档镜像 + 刷新签到/成长面板
+-- 服务端全量快照回传：写入客户端存档镜像 + 刷新签到/成长/开始界面豆数
 function TetrisClient:OnEcoUpdate(snap)
     SaveConfig.ApplySnapshot(snap)
     self._ecoLoaded = true
@@ -291,7 +291,9 @@ function TetrisClient:OnEcoUpdate(snap)
             SaveConfig.Get("Exp"), SaveConfig.Get("Level"), SaveConfig.Get("Achievements"),
             SaveConfig.Get("AchClaimed"), SaveConfig.Get("LevClaimed"))
     end
-    if self.ui and self.ui.RefreshBeans then self.ui:RefreshBeans() end
+    -- [StartPanel] 动态开始界面豆数 dou_value：余额变化后必须重刷
+    -- （原先调用的 ui:RefreshBeans 在 ClientUI 中并不存在，且面板打开后无人重写文本）
+    if self.startPanel then self.startPanel:Refresh() end
     if DressPanel and DressPanel.Refresh then DressPanel.Refresh() end  -- 解锁/扣豆后即时刷新装扮面板
     -- [Skin] 快照中含 Equip* 字段：同步到换皮状态并本地落地一次（服务端广播迟到时的兜底）
     SkinApplyClient.SetState(self.selfKey,
@@ -592,7 +594,7 @@ function TetrisClient:Init()
         onRank = function()
             local dynamic = selfRef.rankPanel and selfRef.rankPanel:HasDynamicPanel()
             if selfRef.ui then selfRef.ui:OpenLeaderboard(dynamic) end
-            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(nil); selfRef.rankPanel:Open() end
+            if selfRef.rankPanel then selfRef.rankPanel:ClearRows(); selfRef.rankPanel:Open() end
         end,
         onLang = function()
             if selfRef.langPanel then selfRef.langPanel:Open() end
@@ -682,9 +684,6 @@ function TetrisClient:Init()
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
         onClose = function()
             if selfRef.ui then selfRef.ui:CloseLeaderboard(true) end
-        end,
-        onWin = function()
-            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(selfRef._lastLeaderboard) end
         end,
     })
 
@@ -874,8 +873,8 @@ function TetrisClient:_registerFlowButtons()
     end)
     bind(LB.OpenBtn, function()
         local dynamic = self.rankPanel and self.rankPanel:HasDynamicPanel()
-        self.ui:OpenLeaderboard(dynamic)
-        if self.rankPanel then self.rankPanel:SetEntries(nil); self.rankPanel:Open() end
+        self.ui:OpenLeaderboard(dynamic)   -- 内部仅在此时请求服务端双榜数据
+        if self.rankPanel then self.rankPanel:ClearRows(); self.rankPanel:Open() end
     end)
     bind(LB.CloseBtn, function()
         local dynamic = self.rankPanel and self.rankPanel:HasDynamicPanel()
@@ -1206,11 +1205,12 @@ function TetrisClient:_startBattle()
             end
         end
         -- 回调：排行榜数据 → 填表（动态面板与旧预置面板各写各的）
-        self.battle.onLeaderboard = function(list)
+        self.battle.onLeaderboard = function(list, beanList)
             selfRef._lastLeaderboard = list
+            selfRef._lastBeanLeaderboard = beanList
             local dynamic = selfRef.rankPanel and selfRef.rankPanel:HasDynamicPanel()
             if selfRef.ui then selfRef.ui:FillLeaderboard(list, dynamic) end
-            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list) end
+            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list, beanList) end
         end
         -- 回调：玩家名字 + 头像序号 → 写对局 HUD（并缓存名字供结算拼整句用）
         self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar, oppKey, oppAvatarKey)
@@ -1307,15 +1307,7 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
         if gs then gs:CallServerFunction("P5_ReportResult", win and true or false, selfRef.selfKey or 0, final) end
     end)
     if not ok then print("[BO3] 结算上报失败: " .. tostring(err)) end
-    -- [Eco] 豆子增减已由服务端权威派彩（P5_ReportResult → EconomyServer），客户端不再本地改豆
-    if final then
-        self.host:AddTimerOnce(0.8, function()
-            pcall(function()
-                local gs = Game:GetGameState()
-                if gs then gs:CallServerFunction("P5_RequestLeaderboard") end
-            end)
-        end)
-    end
+    -- [Eco] 豆子增减由服务端权威派彩；排行榜仅在打开面板时拉取，结算不再提前请求。
 
     -- 结算面板：新 UMG 显示本局/最终结果；旧预置结算保留不动（phase=settle 仍由旧 ExitBtn 可退出兜底）
     if self.jiesuanPanel then

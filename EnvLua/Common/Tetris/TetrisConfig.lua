@@ -1740,13 +1740,15 @@ TetrisConfig.Settle = {
     OutcomeType = { Win = 1, Lose = 2, Draw = 3 },
 }
 
--- ===================== 排行榜（胜利次数榜） =====================
--- 使用引擎排行榜 Domain API（RankAPI，全局可直接调用）：以 CustomRank[RankType] 作为「胜利次数」榜。
---   · 结算时统一上传胜负结果：胜者 +1、败者 -1（见 TetrisMatch:SubmitMatchResults → SubmitScore）。
---   · 显示时 GetTopN 取前十名，按名次填入 NameText[i] / WinText[i]（见 TetrisMatch:ShowLeaderboard）。
+-- ===================== 排行榜（胜利次数榜 + 欢乐豆榜） =====================
+-- 使用引擎排行榜 Domain API（RankAPI，全局可直接调用）：
+--   · RankType     = 胜场榜（CustomRank[Rank1]），最终结算胜者 +1；
+--   · BeanRankType = 豆数榜（CustomRank[Rank2]），最终结算按服务端权威 Beans 提交。
+--   · 两个榜都只在客户端打开排行榜时经 P5_RequestLeaderboard 拉取，本地不持久化。
 -- 下方 UUID 均为「占位符」，请替换为编辑器里对应控件的真实 InstanceUUID（CreativeInstance 表的 key）。
 TetrisConfig.Leaderboard = {
-    RankType = "Rank1",            -- 使用的排行榜类型：CustomRank[RankType]（Rank1~Rank5）；与其它榜冲突时改 Rank2..Rank5
+    RankType = "Rank1",            -- 胜场榜：CustomRank[RankType]（Rank1~Rank5）
+    BeanRankType = "Rank2",        -- 豆数榜：CustomRank[BeanRankType]，与胜场榜分开
     Panel    = ci("1_CreativeInstance_23643899491022044"),  -- 排行榜面板（父级 Widget，整体显隐）【占位符】
     CloseBtn = ci("1_CreativeInstance_23643898643509751"),  -- 关闭按钮：点击隐藏 Panel【占位符】
     OpenBtn  = ci("1_CreativeInstance_23643900829394542"),  -- 打开排行榜按钮：点击拉取前十并显示 Panel

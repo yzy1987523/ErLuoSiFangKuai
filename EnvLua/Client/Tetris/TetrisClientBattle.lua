@@ -215,11 +215,13 @@ function TetrisClientBattle:_settle(win, reason)
     end
 end
 
--- 排行榜数据到达（后续接 UI 面板，P5 先存起来）
-function TetrisClientBattle:OnLeaderboard(list)
+-- 排行榜数据到达（胜场 + 豆数；仅本地展示缓存，不写存档）
+function TetrisClientBattle:OnLeaderboard(list, beanList)
     self._leaderboard = list
-    print("[P5] Battle 收到排行榜数据, 条数=" .. tostring(type(list) == "table" and #list or 0))
-    if self.onLeaderboard then pcall(self.onLeaderboard, list) end
+    self._beanLeaderboard = beanList
+    print("[P5] Battle 收到排行榜数据 胜场=" .. tostring(type(list) == "table" and #list or 0) ..
+          " 豆数=" .. tostring(type(beanList) == "table" and #beanList or 0))
+    if self.onLeaderboard then pcall(self.onLeaderboard, list, beanList) end
 end
 
 -- [P7] 玩家信息（服务端下发 {playerKey,name,avatarIndex}）：按 selfKey 区分我方/对方。

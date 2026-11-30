@@ -19,9 +19,6 @@ pcall(require, "EnvLua.Core.LuaHint.BattleDataAPI")
 pcall(require, "EnvLua.Core.LuaHint.PlayerAPI")
 -- [P9] 设置存档：CustomSaveAPI（ServerOnly），须在服务端脚本 require 触发注入
 pcall(require, "EnvLua.Core.LuaHint.CustomSaveAPI")
-local SAVE_KEY_LANG = "Tetris.Lang"        -- 语言 1=zh / 2=en / 3=ar
-local SAVE_KEY_BGM  = "Tetris.BgmVolume"   -- BGM 音量 0~1
-local SAVE_KEY_SFX  = "Tetris.SfxVolume"   -- 音效音量 0~1
 -- [存档] 诊断开关已关闭（2026-11-29）：真实读写 CustomSaveAPI 生效。
 local DIAG_CLEAR_SAVE_ONCE = false
 local _diagClearedSaveKeys = {}
@@ -38,7 +35,11 @@ local function beanPropId()
     if type(PropPreset) ~= "table" then return nil end
     return PropPreset[BEAN_PROP_KEY]
 end
-local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")  -- [Skin] 换皮存档字段 key
+local SaveConfig = require("EnvLua.Common.Tetris.TetrisSaveConfig")  -- 存档字段唯一真相来源（经济/设置/换皮）
+-- [P9] 设置字段复用统一存档表；key 与老存档一致
+local SAVE_KEY_LANG = SaveConfig.Keys.Lang
+local SAVE_KEY_BGM  = SaveConfig.Keys.BgmVolume
+local SAVE_KEY_SFX  = SaveConfig.Keys.SfxVolume
 local TetrisBackgroundWidget = require("EnvLua.Server.Tetris.TetrisBackgroundWidget")  -- 正确版：基于出生点装置生成远景背景挂件
 local TetrisScene3DUIServer = require("EnvLua.Server.Tetris.TetrisScene3DUIServer")
 local SkinApplyServer = require("EnvLua.Server.Tetris.SkinApplyServer")  -- [Skin] 换皮落地（大框/小框/背景/头像框）
@@ -50,12 +51,18 @@ local SELF_TEST_2P = false
 local SELF_TEST_FAKE_KEY = -99999
 
 -- 排行榜类型：CustomRank[RankType]，未注入时回退数字（与 TetrisMatch:LeaderboardRankType 一致）
-local function rankType(Config)
-    local name = (Config.Leaderboard and Config.Leaderboard.RankType) or "Rank1"
+local function rankTypeByName(name)
     if type(CustomRank) ~= "table" then pcall(require, "EnvLua.Core.Define.CommonDefine") end
     if type(CustomRank) == "table" and CustomRank[name] ~= nil then return CustomRank[name] end
     local map = { Rank1 = 1, Rank2 = 2, Rank3 = 3, Rank4 = 4, Rank5 = 5 }
     return map[name] or 1
+end
+local function rankType(Config)
+    return rankTypeByName((Config.Leaderboard and Config.Leaderboard.RankType) or "Rank1")
+end
+-- 豆数榜使用独立 CustomRank，避免与胜场榜互相覆盖
+local function beanRankType(Config)
+    return rankTypeByName((Config.Leaderboard and Config.Leaderboard.BeanRankType) or "Rank2")
 end
 
 -- 兼容 atan2：部分 Lua 环境（Lua 5.3）已移除 math.atan2，仅保留两参 math.atan。
@@ -1357,6 +1364,20 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         print("[Eco] 人机对战：不计经验/统计/豆")
     end
 
+    -- ===== 豆数榜：取服务端权威存档值，覆盖提交（RankAPI.SubmitScore 语义为覆盖）=====
+    -- 双榜都只在最终结算刷新一次；客户端仅在打开排行榜时拉取展示。
+    if type(RankAPI) == "table" and type(RankAPI.SubmitScore) == "function" and EconomyServer then
+        local brt = beanRankType(Config)
+        for i = 0, players:Num() - 1 do
+            local ps = players:Get(i)
+            if ps then
+                local okB, beans = pcall(EconomyServer.GetBeans, ps)
+                if okB then pcall(function() RankAPI.SubmitScore(ps, brt, beans) end) end
+            end
+        end
+        if type(RankAPI.RefreshRank) == "function" then pcall(function() RankAPI.RefreshRank(brt) end) end
+    end
+
     -- ===== 引擎胜负/积分上报（ServerOnly，仅服务端）=====
     local settle = Config.Settle or {}
     if settle.ReportOutcome == false then return end
@@ -1607,18 +1628,17 @@ function ClassicGameState:P11_OpenBeanShop(key)
         (ok and "" or (" err=" .. tostring(err))))
 end
 
--- ===== P5：排行榜读取（GetTopN → S2C 回传）=====
+-- ===== P5：排行榜读取（GetTopN → S2C 回传；仅在客户端打开榜单时请求）=====
 function ClassicGameState:P5_RequestLeaderboard()
     if type(RankAPI) ~= "table" or not RankAPI.GetTopN then return end
     local okCfg, Config = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
     if not okCfg or not Config then return end
-    local okGet, list = pcall(function() return RankAPI.GetTopN(rankType(Config), 10) end)
-    if okGet and type(list) == "table" then
-        pcall(function() self:CallClientFunctionMulticast("P5_LeaderboardData", list) end)
-        print("[P5][Server/GS] 排行榜已回传, 条数=" .. tostring(#list))
-    else
-        print("[P5][Server/GS] 排行榜读取失败: " .. tostring(list))
-    end
+    local okWin, winList = pcall(function() return RankAPI.GetTopN(rankType(Config), 10) end)
+    local okBean, beanList = pcall(function() return RankAPI.GetTopN(beanRankType(Config), 10) end)
+    if not okWin or type(winList) ~= "table" then winList = {} end
+    if not okBean or type(beanList) ~= "table" then beanList = {} end
+    pcall(function() self:CallClientFunctionMulticast("P5_LeaderboardData", winList, beanList) end)
+    print("[P5][Server/GS] 排行榜已回传 胜场=" .. tostring(#winList) .. " 豆数=" .. tostring(#beanList))
 end
 
 -- ===== P5-5b：单人请求启动 AI =====

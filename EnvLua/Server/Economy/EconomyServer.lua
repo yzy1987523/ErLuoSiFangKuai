@@ -125,6 +125,11 @@ function EconomyServer.ReadSkinIds(ps)
     return ctx.EquipFrame or 0, ctx.EquipBlock or 0, ctx.EquipBackground or 0, ctx.EquipAvatar or 0
 end
 
+-- [Rank] 排行榜豆数取服务端权威存档值；缺失字段回退 Defaults
+function EconomyServer.GetBeans(ps)
+    return num(readAll(ps).Beans)
+end
+
 -- C→S P10_UnlockByBeans：欢乐豆直解锁（无商店系统）。服务端校验价格/余额，扣豆 + 写 OwnedItems + 回传全量快照。
 function EconomyServer.UnlockByBeans(gs, ps, key, itemId)
     local id = math.floor(num(itemId))
@@ -210,8 +215,8 @@ function EconomyServer.GrantBeans(gs, ps, key, amount, reason)
     return ctx, true
 end
 
--- [临时测试开关 2026-11-29] 强制测试值 Exp=30 / PvPTotal=25 / SignDay=7（登录7天，每次进游戏重置 SignClaimed=0 未领）
-local DIAG_FORCE_TEST_ECO = true
+-- [测试开关已关闭] 真实存档生效；勿再打开，否则 QueryEco 会用测试值覆盖玩家存档。
+local DIAG_FORCE_TEST_ECO = false
 
 local function serverDay()
     local ts = 0

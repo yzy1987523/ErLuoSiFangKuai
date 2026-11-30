@@ -160,19 +160,14 @@ function ClassicGameState:P7_PlayerInfo(list)
     end
 end
 
--- ===== P5：排行榜数据回传（服务端 GetTopN → 广播）=====
-function ClassicGameState:P5_LeaderboardData(list)
-    print("[P5][Client/GS] 排行榜数据收到, 条数=" .. tostring(type(list) == "table" and #list or 0))
-    if type(list) == "table" then
-        for i = 1, math.min(3, #list) do
-            local e = list[i]
-            print("[P5][Client/GS]   #" .. tostring(i) .. " " .. tostring(e and e.Name) .. " = " .. tostring(e and e.Value))
-        end
-    end
-    -- 转给 Battle（供后续 UI 面板用）
+-- ===== P5：排行榜数据回传（服务端 GetTopN → 广播；胜场榜 + 豆数榜）=====
+function ClassicGameState:P5_LeaderboardData(list, beanList)
+    print("[P5][Client/GS] 排行榜数据收到 胜场=" .. tostring(type(list) == "table" and #list or 0) ..
+          " 豆数=" .. tostring(type(beanList) == "table" and #beanList or 0))
+    -- 转给 Battle（本地仅作展示缓存，不写存档）
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
     if okBT and Battle.Current and Battle.Current.OnLeaderboard then
-        pcall(Battle.Current.OnLeaderboard, Battle.Current, list)
+        pcall(Battle.Current.OnLeaderboard, Battle.Current, list, beanList)
     end
 end
 

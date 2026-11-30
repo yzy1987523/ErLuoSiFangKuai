@@ -29,18 +29,22 @@ local TetrisSaveConfig = {
         EquipBlock      = "Tetris.Eco.EquipBlock",
         EquipBackground = "Tetris.Eco.EquipBackground",
         EquipAvatar     = "Tetris.Eco.EquipAvatar",
+        -- 设置项纳入统一存档（原先由 P9 单独读写，key 保持不变以兼容老存档）
+        Lang            = "Tetris.Lang",        -- 语言 1=zh / 2=en / 3=ar
+        BgmVolume       = "Tetris.BgmVolume",   -- BGM 音量 0~1
+        SfxVolume       = "Tetris.SfxVolume",   -- 音效音量 0~1
     },
 
     -- 存档缺失 / 首次玩时的默认值
-    -- [临时测试值 2026-11-29] Exp=30 / PvPTotal=25 / SignDay=7；测完还原为 0/0/0
     Defaults = {
         Beans = 1000, InitGranted = 0,
-        SignDay = 7, SignClaimed = 0, LoginDayStamp = 0, SignDayStamp = 0,
-        Exp = 30, Level = 1,
+        SignDay = 0, SignClaimed = 0, LoginDayStamp = 0, SignDayStamp = 0,
+        Exp = 0, Level = 1,
         Achievements = "", AchClaimed = "", OwnedItems = "", LevClaimed = "",
-        PvPTotal = 25, PvPWin = 0, WinStreak = 0, MaxWinStreak = 0,
+        PvPTotal = 0, PvPWin = 0, WinStreak = 0, MaxWinStreak = 0,
         WonBeans = 0, NoSkillWin = 0, BestQuadInMatch = 0,
         EquipFrame = 0, EquipBlock = 0, EquipBackground = 0, EquipAvatar = 0,
+        Lang = 2, BgmVolume = 0.6, SfxVolume = 0.6,
     },
 }
 
