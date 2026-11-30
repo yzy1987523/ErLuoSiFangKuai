@@ -65,7 +65,7 @@ TetrisProgressConfig.Achievements = {
 
 -- 等级 10 项：level=等级、total=累计经验门槛、need=本级所需经验、reward=奖励（三语）、imageKey=奖励图
 TetrisProgressConfig.Levels = {
-    { level = 1,  total = 0,    need = 0,   reward = { "默认外观", "Default Look", "المظهر الافتراضي" },                 imageKey = nil },
+    { level = 1,  total = 0,    need = 0,   reward = { "默认外观", "Default Look", "المظهر الافتراضي" },                 imageKey = "23_ImagePreset_181442811470122" },  -- head_0：默认头像
     { level = 2,  total = 100,  need = 100, reward = { "翡翠弓箭手头像", "Emerald Archer Avatar", "صورة الرامي الزمردي" }, imageKey = "23_ImagePreset_181442808150795" },
     { level = 3,  total = 250,  need = 150, reward = { "蓝巾剑士头像", "Blue-Scarf Swordsman Avatar", "صورة المقاتل ذو الوشاح الأزرق" }, imageKey = "23_ImagePreset_181440980410653" },
     { level = 4,  total = 450,  need = 200, reward = { "罗马斗兽场背景", "Roman Colosseum Background", "خلفية الكولوسيوم الروماني" }, imageKey = "23_ImagePreset_181442818938122" },
