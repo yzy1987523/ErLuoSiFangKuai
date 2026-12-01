@@ -1280,6 +1280,12 @@ end
 -- [双人修复] 按 playerKey 分槽记顶出，双方各自判 over，互不覆盖。
 function ClassicGameState:Auth_TopOut(playerKey, authSeq)
     local key = tonumber(playerKey) or 0
+    -- [结算同步] 顶出是权威的「本方结束」事件：立刻广播给所有客户端（客户端 _settle 幂等）。
+    -- 旧路径只靠输方 0.3s 快照里的 snap.over，而输方 _settle 同帧会掐断快照链，
+    -- 对手收不到结束信息 → 一边已结束、另一边继续跑。
+    -- 广播放在 slot.topOut 去重之前：BO3 每回合都会顶出，影子盘 topOut 靠 seq 回退重置，可能残留。
+    pcall(function() self:CallClientFunctionMulticast("P5_OpponentTopOut", key) end)
+    self._topOutKey = key
     local slot = self:_authSlotOf(key)
     if slot.topOut then return end
     slot.topOut = true
@@ -1337,6 +1343,13 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         print("[P5][Server/GS] 回合结算：跳过排行榜/引擎上报")
         return
     end
+    -- [结算同步] 最终结算时再补发一次顶出者，覆盖 Auth_TopOut 广播丢失/早到的情况；
+    -- 客户端 _settle 幂等，重复广播无副作用。输方上报时可直接用 playerKey 兜底。
+    local topKey = self._topOutKey
+    if not topKey and not (win == true) then topKey = tonumber(playerKey) or 0 end
+    if topKey and topKey > 0 then
+        pcall(function() self:CallClientFunctionMulticast("P5_OpponentTopOut", topKey) end)
+    end
     local okCfg, Config = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
     if not okCfg or not Config then return end
     local players = Game:GetAllPlayerStates()
@@ -1378,18 +1391,36 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
     end
     if type(RankAPI) == "table" and RankAPI.RefreshRank then pcall(function() RankAPI.RefreshRank(rt) end) end
 
-    -- ===== [Eco] 有效 PVP 最终结算：仅双人（人机不算），整场 BO3 记 1 次经验/统计/成就 =====
+    -- ===== [Eco][结算同步] 有效 PVP 最终结算：一条权威最终上报即为整场结算 =====
+    -- 旧逻辑要求两个客户端各自上报 final=true 才各自派彩；一方没收到结束信息时，
+    -- 它的 stake 永远取不走 → 押注豆子不支付。现在按上报方胜负反推对手，一次给
+    -- 双方派彩；用 _betGen 作本场 ID 幂等，第二条上报不会重复统计/加减豆。
     if EconomyServer and playerCount >= 2 then
-        local econPs = psByKeyInArray(players, playerKey)
-        if econPs then
-            -- noSkillWin / bestQuad 由客户端上报（P5_ReportResult 扩展参数，缺省 false/0）
-            pcall(EconomyServer.OnValidPVPSettle, self, econPs, playerKey, {
-                win = finalWin,
-                noSkillWin = (self._noSkillWinByKey and self._noSkillWinByKey[playerKey] == true),
-                bestQuad = (self._bestQuadByKey and self._bestQuadByKey[playerKey]) or 0,
-            })
+        local settleId = self._betGen or 0
+        if self._finalSettledId ~= settleId then
+            self._finalSettledId = settleId
+            local reportKey = tonumber(playerKey) or 0
+            for i = 0, players:Num() - 1 do
+                local ps = players:Get(i)
+                if ps then
+                    local key = 0
+                    pcall(function() if ps.GetPlayerKey then key = ps:GetPlayerKey() or 0 end end)
+                    -- 显式 if：避免 `(cond) and finalWin or (not finalWin)` 在 finalWin=false 时被 or 分支翻转
+                    local thisWin
+                    if (tonumber(key) or 0) == reportKey then
+                        thisWin = finalWin
+                    else
+                        thisWin = not finalWin
+                    end
+                    pcall(EconomyServer.OnValidPVPSettle, self, ps, key, {
+                        win = thisWin,
+                        noSkillWin = (self._noSkillWinByKey and self._noSkillWinByKey[key] == true),
+                        bestQuad = (self._bestQuadByKey and self._bestQuadByKey[key]) or 0,
+                    })
+                end
+            end
         else
-            print("[Eco][WARN] 有效PVP结算找不到玩家 key=" .. tostring(playerKey))
+            print("[Eco][Settle] 本场已结算，跳过重复派彩 settleId=" .. tostring(settleId))
         end
     elseif playerCount < 2 and EconomyServer then
         -- 人机：整场最终结算 1 次经验+豆（按所选难度 100/150/200）；仍不计 PVP 统计/成就/胜场榜。
@@ -1933,6 +1964,10 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
     if ok then
         self._betGen = sendGen + 1
         self._lastBetAmount = finalBet
+        -- [结算同步] 新一场开始：清掉上一场的顶出者与「本场已结算」标记，
+        -- 避免残留 key 被补发广播误用、或 _betGen 未变化时整场派彩被幂等跳过。
+        self._topOutKey = nil
+        self._finalSettledId = nil
         -- [Eco] 只记录押注额（不托管/不扣豆）；最终结算时双方一方 +stake 一方 -stake
         if EconomyServer then
             for betKey in pairs(self._betKeys) do

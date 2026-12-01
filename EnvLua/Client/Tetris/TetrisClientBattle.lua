@@ -215,7 +215,8 @@ function TetrisClientBattle:_settle(win, reason)
     self._settled = true
     -- [P8] 结算即停本地盘：重力 tick 与落块上报都检查 running，避免结算后继续跑/产生垃圾上报
     self.running = false
-    self.input:Disable()
+    -- [结算同步] Stop() 后 input 可能已置 nil（引擎 OnRoundEnd 抢先结束回合），补结算时不能再报错
+    if self.input then pcall(function() self.input:Disable() end) end
     print("[P5] 结算: win=" .. tostring(win) .. " reason=" .. tostring(reason) .. " selfKey=" .. tostring(self.selfKey))
 
     -- 回调 TetrisClient 显示结算面板（带双方分数）+ 上报经济统计
@@ -226,6 +227,21 @@ function TetrisClientBattle:_settle(win, reason)
         local stats = { noSkillWin = ((self._skillUsedCount or 0) == 0), bestQuad = self._quadCount or 0 }
         pcall(self.onSettle, win, myScore, oppScore, stats)
     end
+end
+
+-- [结算同步] 服务端权威顶出广播：对手已结束 → 本方判赢。
+-- 不再依赖输方结算后已被掐断的 0.3s over 快照；_settle 自身幂等。
+function TetrisClientBattle:OnOpponentTopOut(topKey)
+    if self._settled then return end
+    local b = self.localGame and self.localGame.board
+    if b and b.isGameOver then
+        -- 双方同时顶出：本地已判输，避免把同一事件误判成自己赢
+        print("[P5][Sync] 本方也已顶出，忽略对手顶出广播 topKey=" .. tostring(topKey))
+        return
+    end
+    print("[P5][Sync] 收到权威顶出 topKey=" .. tostring(topKey) ..
+          " selfKey=" .. tostring(self.selfKey) .. " → 本方判赢")
+    self:_settle(true, "opponent-topout-rpc")
 end
 
 -- 排行榜数据到达（胜场 + 豆数；仅本地展示缓存，不写存档）
@@ -290,7 +306,10 @@ function TetrisClientBattle:Start()
     self.oppRenderer = ClientRenderer:new(originOpp, right)
 
     -- [对战] 先取真实玩家 key：versus 事件按 fromKey 过滤自己，必须用真实 key 而非占位 1
+    -- [结算同步] TetrisClient 已注入权威本地玩家 key 时保持它：顶出广播过滤自己与
+    -- P5_ReportResult 的 playerKey 必须是同一个值，否则服务端反推双方胜负会错位。
     pcall(function()
+        if (self.selfKey or 0) ~= 0 then return end
         local ps = Game:GetPlayerStateByPlayerKey(nil)
         if ps and ps.GetPlayerKey then self.selfKey = ps:GetPlayerKey() or 0 end
     end)

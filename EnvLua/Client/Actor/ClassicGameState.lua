@@ -67,6 +67,20 @@ function ClassicGameState:P5_OpponentSnapshot(snap)
     pcall(Battle.Current.OnOpponentSnapshot, Battle.Current, snap)
 end
 
+-- ===== [结算同步] 服务端权威顶出广播：对手据此结束，不依赖 0.3s over 快照 =====
+function ClassicGameState:P5_OpponentTopOut(topKey)
+    local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
+    if not okBT or type(Battle) ~= "table" then return end
+    local key = tonumber(topKey) or 0
+    if not Battle.Current or not Battle.Current.OnOpponentTopOut then
+        print("[P5][Sync][Client/GS][WARN] Battle 未就绪，顶出广播丢弃 key=" .. tostring(key))
+        return
+    end
+    -- 顶出者本人按本地判输，只有对手处理这条广播
+    if key == (Battle.Current.selfKey or 0) then return end
+    pcall(Battle.Current.OnOpponentTopOut, Battle.Current, key)
+end
+
 -- ===== 对战事件接收（服务端 P5_VersusEvent 中转广播）→ 转给 Battle 的 OnVersusEvent =====
 function ClassicGameState:P5_VersusEvent(kind, n, fromKey, payload)
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")

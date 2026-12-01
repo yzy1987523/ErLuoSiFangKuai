@@ -1180,6 +1180,8 @@ function TetrisClient:_startBattle()
 
     local ok, err = pcall(function()
         self.battle = Battle:new(self.host)
+        -- [结算同步] 注入权威本地玩家 key：顶出广播据此过滤自己（Battle:Start 内也会自行校准）
+        if self.selfKey and self.selfKey ~= 0 then self.battle.selfKey = self.selfKey end
         -- [PieceQueue] 注入统一下发序列（可能早于实例创建而缓存到模块表）
         if not self.pieceQueue and TetrisClient.PendingPieceQueue then
             self.pieceQueue = TetrisClient.PendingPieceQueue
