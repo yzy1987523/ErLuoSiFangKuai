@@ -94,9 +94,36 @@ local function addId(s, id)
     return table.concat(out, ",")
 end
 
+-- ===== 欢乐豆 -> 玩家黑板变量（外部排行榜数据源）=====
+-- 用 GlobalCustomVar_Int 注册的 CustomInt1(ID=100) 作为 CustomParameterID，
+-- 写入玩家作用域而非全局作用域，避免多人对局互相覆盖。
+-- 注：官方文档未说明玩家版 ID 是否复用全局预设 ID，此处加回读日志供实跑确认。
+local BOARD_VAR_KEY = "9_GlobalCustomVar_Int_100"
+local function syncBeansToPlayerBlackboard(ps, beans)
+    local id = GlobalCustomVar_Int and GlobalCustomVar_Int[BOARD_VAR_KEY]
+    if not id then
+        print("[Eco][Board][WARN] GlobalCustomVar_Int 未注入，跳过黑板同步")
+        return
+    end
+    if not ps then
+        print("[Eco][Board][WARN] ps 为空，跳过黑板同步")
+        return
+    end
+    local okSet = pcall(function()
+        CreativeGameAPI.SetPlayerCustomParameterValue(id, ps, beans)
+    end)
+    local okGet, v = pcall(function()
+        return CreativeGameAPI.GetPlayerCustomParameterValue(id, ps)
+    end)
+    print("[Eco][Board] id=" .. tostring(id) .. " beans=" .. tostring(beans) ..
+          " set=" .. tostring(okSet) ..
+          " readback=" .. (okGet and tostring(v) or "ERR"))
+end
+
 -- ===== 全量快照回传客户端 =====
 -- 用扁平 table 广播（GameState multicast 支持 table 参数，参照 P7_PlayerInfo list）。
-function EconomyServer.BroadcastSnapshot(gs, key, ctx)
+function EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
+    syncBeansToPlayerBlackboard(ps, math.floor(num(ctx.Beans)))
     if not gs then return end
     local snap = {}
     for field in pairs(Defaults) do snap[field] = ctx[field] end
@@ -144,20 +171,20 @@ function EconomyServer.UnlockByBeans(gs, ps, key, itemId)
     local ctx = readAll(ps)
     local owned = parseIds(ctx.OwnedItems)
     if owned[id] then
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return true
     end
     local price = num(item.price)
     if num(ctx.Beans) < price then
         print("[Eco][WARN] 欢乐豆余额不足 id=" .. tostring(id) .. " price=" .. tostring(price) ..
               " beans=" .. tostring(ctx.Beans))
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return false
     end
     ctx.Beans = num(ctx.Beans) - price
     ctx.OwnedItems = addId(ctx.OwnedItems, id)
     writeAll(ps, ctx)
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     print("[Eco][Unlock] 欢乐豆直解锁成功 key=" .. tostring(key) .. " id=" .. tostring(id) ..
           " price=" .. tostring(price) .. " beans=" .. tostring(ctx.Beans))
     return true
@@ -184,7 +211,7 @@ function EconomyServer.EquipSkin(gs, ps, key, skinType, itemId)
     local ctx = readAll(ps)
     ctx[field] = id
     writeAll(ps, ctx)
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     EconomyServer.BroadcastSkinState(gs, key, ctx)
     return true
 end
@@ -209,7 +236,7 @@ function EconomyServer.GrantBeans(gs, ps, key, amount, reason)
     end
     ctx.Beans = math.max(0, num(ctx.Beans)) + amount
     writeAll(ps, ctx)
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     print("[Eco][Shop] key=" .. tostring(key) .. " reason=" .. tostring(reason) ..
         " +" .. tostring(amount) .. " beans=" .. tostring(ctx.Beans))
     return ctx, true
@@ -256,7 +283,7 @@ function EconomyServer.QueryEco(gs, ps, key)
     for _, v in ipairs(newAch) do
         pcall(function() gs:CallClientFunctionMulticast("P10_AchievementUnlocked", key, v.id, v.itemId) end)
     end
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     EconomyServer.BroadcastSkinState(gs, key, ctx)
     return ctx
 end
@@ -277,12 +304,12 @@ function EconomyServer.SignIn(gs, ps, key, day)
     local loginDays = num(ctx.SignDay)
     if day < 1 or day > 7 or day > loginDays then
         print("[Eco][SignIn] 无效天数 key=" .. tostring(key) .. " day=" .. tostring(day) .. " login=" .. tostring(loginDays))
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return ctx, false
     end
     if hasClaimed(ctx.SignClaimed, day) then
         print("[Eco][SignIn] 该天已领 key=" .. tostring(key) .. " day=" .. tostring(day))
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return ctx, false
     end
     ctx.SignClaimed = num(ctx.SignClaimed) + 2 ^ (day - 1)
@@ -297,7 +324,7 @@ function EconomyServer.SignIn(gs, ps, key, day)
     print("[Eco][SignIn] key=" .. tostring(key) .. " 领取第" .. tostring(day) .. "天 +" .. tostring(beans) ..
           "豆 itemId=" .. tostring(itemId) .. " login=" .. tostring(loginDays) .. " mask=" .. tostring(ctx.SignClaimed))
     pcall(function() gs:CallClientFunctionMulticast("P10_SignInResult", key, day, beans, itemId or 0) end)
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     return ctx, true
 end
 
@@ -361,7 +388,7 @@ function EconomyServer.OnValidPVPSettle(gs, ps, key, params)
     local bestQuad = math.max(0, num(params.bestQuad))
     if bestQuad > num(ctx.BestQuadInMatch) then ctx.BestQuadInMatch = bestQuad end
 
-    -- 经验（完赛 +50，胜 +5）
+    -- 经验（完赛 +50，胜额外 +150 → 胜利共 +200；数值见 EconomyConfig.Exp）
     ctx.Exp = num(ctx.Exp) + num(EconomyConfig.Exp.PerValidPVP) + (win and num(EconomyConfig.Exp.PerWin) or 0)
 
     -- 押注结算：不托管；最终结算时赢家 +stake、输家 -stake（stake 在 P7_ReportBet 时记录）
@@ -393,7 +420,33 @@ function EconomyServer.OnValidPVPSettle(gs, ps, key, params)
     for _, v in ipairs(newAchievements) do
         pcall(function() gs:CallClientFunctionMulticast("P10_AchievementUnlocked", key, v.id, v.itemId) end)
     end
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
+    return ctx
+end
+
+-- ===== 人机最终结算奖励（单人 BO3 整场 1 次；只加经验/豆，不计 PVP 统计/成就/胜场榜）=====
+-- difficultyKey: "Easy"/"Normal"/"Hard"；未知或缺失回退 Normal。胜负都发（整场最终结算一次）。
+function EconomyServer.OnAIModeReward(gs, ps, key, difficultyKey)
+    if type(CustomSaveAPI) ~= "table" then return end
+    local cfg = EconomyConfig.AIReward or {}
+    local reward = cfg[difficultyKey] or cfg.Normal
+    if not reward then return end
+    local expGain = math.max(0, num(reward.Exp))
+    local beanGain = math.max(0, num(reward.Beans))
+    local ctx = readAll(ps)
+    ensureInit(ps, ctx)
+    ctx.Exp = num(ctx.Exp) + expGain
+    ctx.Beans = num(ctx.Beans) + beanGain
+    local newLevels = {}
+    checkLevelUp(ctx, newLevels)
+    writeAll(ps, ctx)
+    print("[Eco][AI] key=" .. tostring(key) .. " diff=" .. tostring(difficultyKey) ..
+          " +exp=" .. tostring(expGain) .. " +beans=" .. tostring(beanGain) ..
+          " exp=" .. tostring(ctx.Exp) .. " beans=" .. tostring(ctx.Beans) .. " lv=" .. tostring(ctx.Level))
+    for _, v in ipairs(newLevels) do
+        pcall(function() gs:CallClientFunctionMulticast("P10_LevelUp", key, v.level, v.itemId) end)
+    end
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     return ctx
 end
 
@@ -408,13 +461,13 @@ function EconomyServer.ClaimAchievement(gs, ps, key, id)
     if id < 1 or not achieved[id] or claimed[id] then
         print("[Eco][ClaimAch] 拒绝 key=" .. tostring(key) .. " id=" .. tostring(id) ..
               " achieved=" .. tostring(achieved[id] == true) .. " claimed=" .. tostring(claimed[id] == true))
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return ctx, false
     end
     ctx.AchClaimed = addId(ctx.AchClaimed, id)
     writeAll(ps, ctx)
     print("[Eco][ClaimAch] key=" .. tostring(key) .. " 领取成就 #" .. tostring(id))
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     return ctx, true
 end
 
@@ -428,13 +481,13 @@ function EconomyServer.ClaimLevel(gs, ps, key, lv)
     if lv <= 1 or lv > num(ctx.Level) or claimed[lv] then
         print("[Eco][ClaimLev] 拒绝 key=" .. tostring(key) .. " lv=" .. tostring(lv) ..
               " curLv=" .. tostring(ctx.Level) .. " claimed=" .. tostring(claimed[lv] == true))
-        EconomyServer.BroadcastSnapshot(gs, key, ctx)
+        EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
         return ctx, false
     end
     ctx.LevClaimed = addId(ctx.LevClaimed, lv)
     writeAll(ps, ctx)
     print("[Eco][ClaimLev] key=" .. tostring(key) .. " 领取等级 Lv" .. tostring(lv))
-    EconomyServer.BroadcastSnapshot(gs, key, ctx)
+    EconomyServer.BroadcastSnapshot(gs, key, ctx, ps)
     return ctx, true
 end
 

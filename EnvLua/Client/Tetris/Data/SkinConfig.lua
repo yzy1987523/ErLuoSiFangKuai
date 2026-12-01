@@ -34,7 +34,7 @@ SkinConfig.AchievementConditions = {
     ["方块常客"] = "累计完成20场有效PVP",
     ["连胜新星"] = "连续赢得3场PVP",
     ["势不可挡"] = "连续赢得5场PVP",
-    ["十连霸主"] = "连续赢得10场PVP",
+    ["三战成名"] = "累计完成3场有效PVP",
     ["第一桶金"] = "累计赢得对手投入的豆子达到1000（累计赢豆1000）",
     ["徒手高手"] = "全场未成功释放主动技能并获胜（不释放技能获胜）",
     ["四消达人"] = "单场至少3次四行消除并获胜（单场3次四消）",
@@ -53,7 +53,7 @@ SkinConfig.AchievementConditions = {
 --                局内 Hold/Next 图标走 TetrisConfig.PieceImages，3D 方块走 ColorModelIDs，勿混用。
 SkinConfig.Items = {
     { id=1,  name="冰雪极光背景",     type=T.BACKGROUND, source=S.SIGN_IN,     day=3, level=0,  achievement="",       price=0,    condition="累计第3天",       desc="静态背景", imageKey="23_ImagePreset_181444279304951", pieceCount=1 },
-    { id=2,  name="埃及金字塔背景",   type=T.BACKGROUND, source=S.ACHIEVEMENT, day=0, level=0,  achievement="十连霸主", price=0,    condition="十连霸主",       desc="静态背景", imageKey="23_ImagePreset_181442359562973", pieceCount=1 },
+    { id=2,  name="埃及金字塔背景",   type=T.BACKGROUND, source=S.ACHIEVEMENT, day=0, level=0,  achievement="三战成名", price=0,    condition="三战成名",       desc="静态背景", imageKey="23_ImagePreset_181442359562973", pieceCount=1 },
     { id=3,  name="罗马斗兽场背景",   type=T.BACKGROUND, source=S.LEVEL,       day=0, level=4,  achievement="",       price=0,    condition="Lv4",            desc="静态背景", imageKey="23_ImagePreset_181442818938122", pieceCount=1 },
     { id=4,  name="巴黎铁塔背景",     type=T.BACKGROUND, source=S.BEANS,        day=0, level=0,  achievement="",       price=600,  condition="巴黎铁塔背景",   desc="静态背景", imageKey="23_ImagePreset_181441476065260", pieceCount=1 },
     { id=5,  name="宇宙星空背景",     type=T.BACKGROUND, source=S.BEANS,        day=0, level=0,  achievement="",       price=800,  condition="宇宙星空背景",   desc="静态背景", imageKey="23_ImagePreset_181444113027090", pieceCount=1 },

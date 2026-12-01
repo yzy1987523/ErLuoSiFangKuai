@@ -387,3 +387,14 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - `TetrisAIDriver._step` 改为三档统一按 `b:getGravityInterval()` 累计时间逐格 `softDrop`，触底失败即 `lockPiece`；**移除旧 hard 档直接 hardDrop、normal 档每 0.1s 一格的行为**。`tier` 仅保留技能释放等待回合数用途（easy 5 / normal 3 / hard 0）。双人无 AI driver、客户端也不注入难度 → 双方仍走原速。
 - **待实跑**：看 `[PQ][Battle] ... 下落间隔=0.8/0.3/0.1s` 与 `[P5][Server/GS] StartAI ... AI下落间隔=...s` 两处一致；肉眼单人和 AI 两块盘同速、三档有区分；双人两盘保持原速且无 AI 日志。
 
+## 经验与欢乐豆奖励口径调整（2026-12-01，已改代码待实跑）
+- **用户确认口径**：人机（单人打 AI）整场最终结算 1 次给真人加经验和豆，按难度 Easy/Normal/Hard = 100/150/200，**两项同值、胜负都发**；PVP 胜利总经验改为 200（完赛 50 + 胜利 150，输仍 50）；人机**只加经验/豆**，仍不计 PvPTotal/PvPWin/WonBeans/成就/胜场榜。旧口径（2026-11-29「人机不加经验不发豆」）作废，以本条为准。
+- **改动**：`Common/Tetris/EconomyConfig.lua` → `Exp.PerWin=150` + 新增 `AIReward` 三档；`Server/Economy/EconomyServer.lua` → 新增 `OnAIModeReward(gs,ps,key,difficultyKey)`（写档/升级检测/快照广播，未知难度回退 Normal，不跑成就检测）；`Server/Actor/ClassicGameState.lua` 的 `P5_ReportResult` 人机分支调用该函数，难度取 `_aiLevelKey`（回退 `_bgImageKey`）。
+- **顺带修复**：`P5_ReportResult` 原调用 `findPlayerStateByKey`（local 定义在其后，Lua 词法下解析为全局 nil，PVP 结算会中断），改为在同文件结算路径前新增的局部 `psByKeyInArray(players,key)`，人机分支共用。
+- **待实跑**：单人三档各打完整 BO3，看 `[Eco][AI] ... +exp=.. +beans=..` 与成长/豆数 UI 刷新；双人胜利看 `[Eco][Settle] exp` 增量为 200、失败为 50；检查 `[Eco][WARN] ... 找不到玩家` 不出现。本机无 Lua 解释器，仅做 Lua 块配对静态检查（与 HEAD 基线 delta=0），未真机验证。
+
+### 成就 #5 改为「三战成名」（2026-12-01，已改代码待实跑）
+- **用户确认口径**：原第 5 项「十连霸主」（`MaxWinStreak>=10`，连续赢得 10 场 PVP）改为「三战成名」，条件 `PvPTotal>=3`（累计完成 3 场有效 PVP）；奖励仍是**埃及金字塔背景**（皮肤 id=2）。旧设计文档 `doc/plans/2026-11-23-economy-system-design.md` 中「十连霸主」为历史快照，以本条为准。
+- **同步点（缺一会导致达成不解锁/文案不符）**：`Common/Tetris/EconomyConfig.lua` 规则 #5 改 `PvPTotal/min=3`；`Common/Tetris/TetrisProgressConfig.lua` 的 `Achievements[5]` 名称改「三战成名 / Three-Match Fame / الشهرة بعد ثلاث مباريات」、条件改「累计完成3场有效PVP / Complete 3 valid PVP matches / إكمال 3 مباريات صالحة」；`Server/Economy/SkinConfig.lua` 与 `Client/Tetris/Data/SkinConfig.lua` 的 `AchievementConditions` 键及 `Items[id=2].achievement/condition` 同步改名（`EconomyServer.CheckAchievements` 用中文名反查 byAchievement 发奖励，必须一致）。
+- **验证状态**：Lua 块配对检查与 HEAD 基线 delta=0；`十连霸主` 在 EnvLua 下已无残留引用；未真机实跑。
+

@@ -1302,6 +1302,21 @@ function ClassicGameState:P0_OnClientPing(msg)
     print("[P0][Server/GS] P0_OnClientPing 收到客户端调用: " .. tostring(msg))
 end
 
+-- [Eco] 结算按 playerKey 找 PlayerState（LuaArray 0 基；GetPlayerKey 为稳定标识）。
+-- 原 findPlayerStateByKey 定义在本函数之后，Lua 下会被解析成全局 nil，故结算路径改用本局部辅助。
+local function psByKeyInArray(arr, key)
+    key = tonumber(key) or 0
+    if not arr or not arr.Num then return nil end
+    for i = 0, arr:Num() - 1 do
+        local ps = arr:Get(i)
+        if ps and ps.GetPlayerKey then
+            local ok, k = pcall(function() return ps:GetPlayerKey() end)
+            if ok and k == key then return ps end
+        end
+    end
+    return nil
+end
+
 -- ===== P5：结算上报（胜数榜 + 引擎胜负/积分 + 权威判定）=====
 -- 一局结束客户端调一次；单人打 AI 也走这里（win=true 时 playerKey 是本地玩家）。
 -- 【权威判定】单人模式用该玩家服务端影子盘的 Auth_TopOut 标记覆盖客户端自报：真人被权威判顶出→必输，
@@ -1365,7 +1380,7 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
 
     -- ===== [Eco] 有效 PVP 最终结算：仅双人（人机不算），整场 BO3 记 1 次经验/统计/成就 =====
     if EconomyServer and playerCount >= 2 then
-        local econPs = findPlayerStateByKey(playerKey)
+        local econPs = psByKeyInArray(players, playerKey)
         if econPs then
             -- noSkillWin / bestQuad 由客户端上报（P5_ReportResult 扩展参数，缺省 false/0）
             pcall(EconomyServer.OnValidPVPSettle, self, econPs, playerKey, {
@@ -1376,8 +1391,15 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         else
             print("[Eco][WARN] 有效PVP结算找不到玩家 key=" .. tostring(playerKey))
         end
-    elseif playerCount < 2 then
-        print("[Eco] 人机对战：不计经验/统计/豆")
+    elseif playerCount < 2 and EconomyServer then
+        -- 人机：整场最终结算 1 次经验+豆（按所选难度 100/150/200）；仍不计 PVP 统计/成就/胜场榜。
+        local econPs = psByKeyInArray(players, playerKey) or players:Get(0)
+        if econPs then
+            local diff = self._aiLevelKey or self._bgImageKey
+            pcall(EconomyServer.OnAIModeReward, self, econPs, playerKey, diff)
+        else
+            print("[Eco][WARN] 人机奖励找不到玩家 key=" .. tostring(playerKey))
+        end
     end
 
     -- ===== 豆数榜：取服务端权威存档值，覆盖提交（RankAPI.SubmitScore 语义为覆盖）=====

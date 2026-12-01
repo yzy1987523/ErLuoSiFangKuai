@@ -1584,7 +1584,7 @@ TetrisConfig.StartScreen = {
         text_3   = { "声音",   "Sound",    "الصوت" },
         text_zb  = { "装扮",   "Dress Up", "الزي" },
         text_qd  = { "签到",   "Check In", "تسجيل الدخول" },
-        text_cj  = { "成就",   "Achieve",  "الإنجازات" },
+        text_cj  = { "成长",   "Growth",   "النمو" },
     },
 }
 -- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou)/group_0..3/title/yes/tip/mask(mask_tip)）。
