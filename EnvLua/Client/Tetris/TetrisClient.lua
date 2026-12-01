@@ -1297,9 +1297,23 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
     if not final then winnerIsMe = (win == true) end
     -- [BO3] 比分文本：方向【对方 ：我方】，赛制固定 BO3，按累计胜局刷新
     if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(self.oppWins, self.myWins) end
+    -- [Eco][AI] 人机最终结算的展示奖励（仅显示；真实加豆由服务端 OnAIModeReward 权威写入）。
+    -- 数值与 EconomyConfig.AIReward 同源，难度 key 缺失时按 quality 回退（对齐服务端 _bgImageKey 逻辑）。
+    local aiReward = nil
+    if final and not self:IsVersusMode() then
+        local cfg = EconomyConfig.AIReward or {}
+        local key = self.aiLevelKey
+        if not cfg[key] then
+            local q = tonumber(self.aiQuality) or 0.8
+            key = (q <= 0.6 and "Easy") or (q <= 0.9 and "Normal") or "Hard"
+        end
+        local reward = cfg[key] or cfg.Normal
+        aiReward = reward and tonumber(reward.Beans) or 0
+    end
     print("[BO3][Client] 本局win=" .. tostring(win) .. " 累计 my=" .. tostring(self.myWins) ..
           " opp=" .. tostring(self.oppWins) .. " final=" .. tostring(final) ..
-          " winnerIsMe=" .. tostring(winnerIsMe) .. " bet=" .. tostring(self.betAmount or 0))
+          " winnerIsMe=" .. tostring(winnerIsMe) .. " bet=" .. tostring(self.betAmount or 0) ..
+          " aiReward=" .. tostring(aiReward))
 
     local selfRef = self
     -- [Eco] 最终结算先上报本场统计（无技能胜/四消），供服务端成就判定
@@ -1327,7 +1341,7 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
             myName = self.myName, oppName = self.oppName,
             myScore = score or 0, oppScore = opponentScore or 0,
             myWins = self.myWins or 0, oppWins = self.oppWins or 0,
-            bet = self.betAmount or 0,
+            bet = self.betAmount or 0, aiReward = aiReward,
         })
     end
 end

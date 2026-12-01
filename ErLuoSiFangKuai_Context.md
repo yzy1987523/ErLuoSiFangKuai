@@ -398,3 +398,8 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **同步点（缺一会导致达成不解锁/文案不符）**：`Common/Tetris/EconomyConfig.lua` 规则 #5 改 `PvPTotal/min=3`；`Common/Tetris/TetrisProgressConfig.lua` 的 `Achievements[5]` 名称改「三战成名 / Three-Match Fame / الشهرة بعد ثلاث مباريات」、条件改「累计完成3场有效PVP / Complete 3 valid PVP matches / إكمال 3 مباريات صالحة」；`Server/Economy/SkinConfig.lua` 与 `Client/Tetris/Data/SkinConfig.lua` 的 `AchievementConditions` 键及 `Items[id=2].achievement/condition` 同步改名（`EconomyServer.CheckAchievements` 用中文名反查 byAchievement 发奖励，必须一致）。
 - **验证状态**：Lua 块配对检查与 HEAD 基线 delta=0；`十连霸主` 在 EnvLua 下已无残留引用；未真机实跑。
 
+### 人机最终结算面板豆数显示修复（2026-12-01，已改代码待实跑）
+- **现象/根因**：人机最终结算显示 `+0/-0`，但存档豆数确实增加。`JiesuanPanelClient` 最终结算只按 `bet` 显示 `+bet/-bet`；人机没有押注，`bet=0`，与服务端 `OnAIModeReward` 实际发的奖励无关。
+- **修法**：`TetrisClient:_endBattle` 在 `final and not IsVersusMode()` 时按 `EconomyConfig.AIReward[self.aiLevelKey]`（缺失则按 `aiQuality` 回退 Easy/Normal/Hard）算出展示用 `aiReward`，传给结算面板；`JiesuanPanelClient:RefreshContent` 的 `aiReward>0` 分支把 `+<奖励>` 放在**真人所在行**（`winnerIsMe` 决定是 win 还是 fail 组，人机胜负都发奖），AI 行显示 `0`；`aiReward` 为空时保持 PVP 的 `+bet/-bet` 不变。纯展示，真实加豆仍由服务端权威写档。
+- **待实跑**：单人三档打完整 BO3，看 `[BO3][Client] ... aiReward=100/150/200` 与 `[Jiesuan][DIAG] ... bet=0 aiReward=.. win/fail=...`；无论玩家胜负，真人那行应显示 `+100/150/200`、AI 行 `0`；PVP 最终结算仍显示 `+bet/-bet`。本机无 Lua 解释器，仅静态检查，未真机验证。
+

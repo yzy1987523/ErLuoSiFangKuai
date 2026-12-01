@@ -7,7 +7,8 @@
 --     > fail          > line_name_1 / line_score_1 / line_dou_1
 --     > endpanel_btn
 -- 3局2胜：回合结算 win/fail 组显示本局胜/负者（标题=获胜局数，豆数列=累计胜局）；
--- 最终结算标题=豆数，豆数列=按押注额输赢（+bet / -bet）。按钮分「开始下一局 / 返回」。
+-- 最终结算标题=豆数，豆数列：PVP 按押注额输赢（+bet / -bet），人机按真人奖励（+aiReward / 0）。
+-- 按钮分「开始下一局 / 返回」。
 --
 -- 权威 API（逐项核对 Core）：
 --   Core/SubManager/WoWUIMgr.lua        ClientLoadUMGResAsync(AssetRef, function(Widget)) @ClientOnly
@@ -77,7 +78,8 @@ end
 --   winnerIsMe = 本局/本场胜者是否为我方
 --   myName/oppName, myScore/oppScore = 双方名字与本局分数
 --   myWins/oppWins = 双方累计胜局数（回合结算用）
---   bet        = 最终押注额（最终结算用，+bet / -bet）
+--   bet        = 最终押注额（PVP 最终结算用，+bet / -bet）
+--   aiReward   = 人机最终结算给真人的欢乐豆奖励（nil=走 PVP 押注显示）
 -- win 组显示胜者、fail 组显示负者。
 function JiesuanPanelClient:RefreshContent()
     if not self.canvas then return end
@@ -96,6 +98,7 @@ function JiesuanPanelClient:RefreshContent()
     local winWins  = winnerIsMe and r.myWins  or r.oppWins
     local loseWins = winnerIsMe and r.oppWins or r.myWins
     local bet = tonumber(r.bet) or 0
+    local aiReward = tonumber(r.aiReward) or 0
 
     -- 列标题：玩家 / 积分 / (获胜局数 | 豆数)
     setText(self.widgets.title_0, tr(S.TitlePlayer, lang))
@@ -115,20 +118,28 @@ function JiesuanPanelClient:RefreshContent()
                         self.widgets.line_dou_0, self.widgets.line_dou_1 }) do
         setFontSize(w, (lang == 3) and 14 or 13)
     end
+    local winDou, loseDou
     if final then
-        setText(self.widgets.line_dou_0, "+" .. tostring(bet))
-        setText(self.widgets.line_dou_1, "-" .. tostring(bet))
+        if aiReward > 0 then
+            -- 人机：只有真人加豆，AI 不参与豆数结算；奖励真假人所在行，不随胜负翻转
+            winDou  = winnerIsMe and ("+" .. tostring(aiReward)) or "0"
+            loseDou = winnerIsMe and "0" or ("+" .. tostring(aiReward))
+        else
+            winDou, loseDou = "+" .. tostring(bet), "-" .. tostring(bet)
+        end
     else
-        setText(self.widgets.line_dou_0, tostring(winWins or 0))
-        setText(self.widgets.line_dou_1, tostring(loseWins or 0))
+        winDou, loseDou = tostring(winWins or 0), tostring(loseWins or 0)
     end
+    setText(self.widgets.line_dou_0, winDou)
+    setText(self.widgets.line_dou_1, loseDou)
 
     -- 按钮文字
     setBtnText(self.widgets.endpanel_btn, tr(final and S.BtnBack or S.BtnNext, lang))
 
     print("[Jiesuan][DIAG] 刷新 final=" .. tostring(final) .. " winnerIsMe=" .. tostring(winnerIsMe) ..
-          " win=" .. tostring(winName) .. "/" .. tostring(winScore) .. "/" .. tostring(final and ("+" .. bet) or winWins) ..
-          " fail=" .. tostring(loseName) .. "/" .. tostring(loseScore) .. "/" .. tostring(final and ("-" .. bet) or loseWins) ..
+          " bet=" .. tostring(bet) .. " aiReward=" .. tostring(aiReward) ..
+          " win=" .. tostring(winName) .. "/" .. tostring(winScore) .. "/" .. tostring(winDou) ..
+          " fail=" .. tostring(loseName) .. "/" .. tostring(loseScore) .. "/" .. tostring(loseDou) ..
           " btn=" .. tostring(final and S.BtnBack or S.BtnNext))
 end
 
