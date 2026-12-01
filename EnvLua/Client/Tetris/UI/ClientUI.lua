@@ -501,9 +501,10 @@ function ClientUI:ShowStart(skipPanel)
         " Panel=" .. tostring(H.Panel) .. " BtnClose=" .. tostring(H.BtnClose))
     -- [BGM] 只要进入开始界面就确认 BGM 在播（覆盖 OnPrepareClosed/Init 等所有入口，幂等不重切）
     if self.deps.onStartScreen then self.deps.onStartScreen() end
-    -- 关闭准备界面：面板用 HideForce+图片透明度；按钮 ONLY 用控件整体透明度（不碰 visible，便于验证透明度是否生效）。
+    -- 关闭准备界面：面板用 HideForce+图片透明度；按钮可见性与整体透明度两套一起关（不碰 Interaction）。
     self:HideForce(H.Panel)
     self:Opacity(H.Panel, 0.0)
+    self:HideForce(H.BtnClose)
     self:WidgetOpacity(H.BtnClose, 0.0)
     self:_goto("start", function()
         local S = Config.SkillSelect or {}
@@ -525,8 +526,9 @@ function ClientUI:ShowStart(skipPanel)
                 self:_showStartEntrancesForce()
             end
             self:_applyLangContents()   -- 面板带出的多语言按钮/图恢复编辑器中文，按当前语言重刷
-            -- 引擎异步带出子控件时可能把 opacity 恢复，再压一次准备界面透明度防重复出现。
+            -- 引擎异步带出子控件时可能把 opacity/visible 恢复，再压一次准备界面显隐防重复出现。
             self:Opacity(H.Panel, 0.0)
+            self:HideForce(H.BtnClose)
             self:WidgetOpacity(H.BtnClose, 0.0)
         end)
     end)

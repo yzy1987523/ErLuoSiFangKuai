@@ -130,9 +130,15 @@ end
 
 -- [P7] 运行时更新盘面基底（服务端按出生点下发的真实坐标）。
 -- cellLocM/_place 每次按当前 originM/rightM 算 locKey，基底改变后下次 Update 自动重定位，无需重建 renderer。
-function ClientRenderer:SetBasis(origin, right)
+-- boardIndex(可选，1/2)：控制权重新判定时同步已生成挂件的 seat 索引，避免二次广播后仍用旧朝向偏置。
+function ClientRenderer:SetBasis(origin, right, boardIndex)
     if origin and origin.X ~= nil then self.originM = origin end
     if right and right.X ~= nil then self.rightM = right end
+    if boardIndex then
+        if self._bgWidget then self._bgBoardIndex = boardIndex end
+        if self._bigWidget then self._bigWidgetIndex = boardIndex end
+        if self._behindWidget then self._behindWidgetIndex = boardIndex end
+    end
     -- 基底变化后重定位已生成的背景挂件（出生点装置晚注入导致基底更新时保持对齐）
     if self._bgWidget then pcall(function() self:_reanchorBackgroundWidget() end) end
     -- [S3D] 大框/小框同样跟随基底变化

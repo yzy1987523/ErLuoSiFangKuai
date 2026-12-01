@@ -693,9 +693,12 @@ function TetrisClient:Init()
     -- 等 OnRoundStart 再显示，避开回合启动前后引擎恢复默认可见导致准备界面重复出现。
     local H = Config.HelpUI or {}
     print("[DIAG][HelpUI] Init 阶段 phase=" .. tostring(self.phase) ..
-        " BtnClose=" .. tostring(H.BtnClose) .. " → WidgetOpacity(0) ONLY")
-    -- 按钮显隐 ONLY 用整体透明度，不碰 SetWidgetVisible；便于验证 SetWidgetOpacity 是否生效。
-    if self.ui then self.ui:WidgetOpacity(H.BtnClose, 0.0) end
+        " BtnClose=" .. tostring(H.BtnClose) .. " → HideForce + WidgetOpacity(0)")
+    -- 按钮显隐走两套：可见性开关(HideForce→SetWidgetVisible false) + 控件整体透明度(WidgetOpacity 0)。
+    if self.ui then
+        self.ui:HideForce(H.BtnClose)
+        self.ui:WidgetOpacity(H.BtnClose, 0.0)
+    end
 
     -- 玩家出生后补发显示：引擎在出生时把 CustomUI 重置回编辑器默认态（隐藏），
     -- 会覆盖 OnRoundStart 提前下发的 ShowForce。监听 PlayerBorn 在出生后重新显示。
@@ -758,8 +761,9 @@ function TetrisClient:_paintPrepareClose(tag)
     local btn   = liveHelpWidget(H.BtnClose, HELP_BTNCLOSE_UUID)
     self.ui:ShowForce(panel)
     self.ui:Opacity(panel, 1.0)
-    -- [止损] 按钮恢复基线写法：ONLY WidgetOpacity(1.0)，不碰 SetWidgetVisible/ImageOpacity/Interaction。
-    -- 之前 ForceShowButton 的 SetWidgetVisible/Interaction 破坏了按钮交互，导致双方点不动。
+    -- 按钮显隐走两套：可见性开关(ShowForce→SetWidgetVisible true) + 控件整体透明度(WidgetOpacity 1.0)。
+    -- 不碰 SetWidgetInteraction：之前 ForceShowButton 写 Interaction 破坏过点击，交互态交给编辑器默认。
+    self.ui:ShowForce(btn)
     self.ui:WidgetOpacity(btn, 1.0)
     return true
 end

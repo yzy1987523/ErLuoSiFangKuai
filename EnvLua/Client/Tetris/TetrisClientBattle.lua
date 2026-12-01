@@ -140,7 +140,21 @@ function TetrisClientBattle:OnVersusEvent(kind, n, fromKey, payload)
     end
 end
 
--- [特效客户端化 2026-11-20] 服务端权威消行后经 P7_ClearFx 广播到此：按 seat 选盘 renderer，本地播粒子。
+-- [P7 控制权] 远端表现事件选 renderer：坐标判据已把 localRenderer 绑到玩家面前盘。
+-- selfKey 可读时，非 0 的 fromKey 一律代表对方（AI/自测 fromKey=0 也走对方盘），
+-- 不再依赖服务端 seat 映射，避免 seat 偶发错配时特效/飘字落到我方盘。
+-- selfKey=0 的单人兜底才按几何 seat 区分。
+function TetrisClientBattle:_fxRendererForEvent(fromKey, seat)
+    local from = tonumber(fromKey) or 0
+    if from ~= 0 and from == self.selfKey then return nil end
+    if (self.selfKey or 0) ~= 0 then return self.oppRenderer end
+    local fxSeat = tonumber(seat)
+    if fxSeat == self._fxSeatMine then return self.localRenderer end
+    if fxSeat == self._fxSeatOther then return self.oppRenderer end
+    return nil
+end
+
+-- [特效客户端化 2026-11-20] 服务端权威消行后经 P7_ClearFx 广播到此：本地播粒子。
 -- 参数：fromKey(消行玩家key，AI=0)、seat(0/1)、rows、blastRows、blastCols。
 -- [双人] 自己盘的消行已由本地 onClearFx 当帧播， multicast 回传的这份要过滤，避免重复/延迟双播。
 -- AI(fromKey=0) 不过滤（同垃圾特效规则）。
@@ -150,14 +164,13 @@ function TetrisClientBattle:OnClearFx(fromKey, seat, rows, blastRows, blastCols)
         print("[Fx][Client] P7_ClearFx 过滤自己 from=" .. tostring(from) .. " selfKey=" .. tostring(self.selfKey))
         return
     end
-    local fxSeat = tonumber(seat)
-    local rend = (fxSeat == self._fxSeatMine) and self.localRenderer
-        or ((fxSeat == self._fxSeatOther) and self.oppRenderer or nil)
+    local rend = self:_fxRendererForEvent(from, seat)
     if not rend then
         if not self._clearFxSeatWarned then
             self._clearFxSeatWarned = true
-            print("[Fx][Client][WARN] P7_ClearFx seat 未匹配 mine=" .. tostring(self._fxSeatMine)
-                .. " other=" .. tostring(self._fxSeatOther) .. " got=" .. tostring(fxSeat))
+            print("[Fx][Client][WARN] P7_ClearFx 未定位 renderer from=" .. tostring(from) ..
+                " seat=" .. tostring(seat) .. " mine=" .. tostring(self._fxSeatMine)
+                .. " other=" .. tostring(self._fxSeatOther))
         end
         return
     end
@@ -182,11 +195,11 @@ function TetrisClientBattle:OnPopupFx(fromKey, seat, rows, delta, combo)
         return
     end
     local fxSeat = tonumber(seat)
-    local rend = (fxSeat == self._fxSeatMine) and self.localRenderer
-        or ((fxSeat == self._fxSeatOther) and self.oppRenderer or nil)
+    local rend = self:_fxRendererForEvent(from, fxSeat)
     if not rend then
-        print("[Popup][Client][WARN] P7_PopupFx seat 未匹配 mine=" .. tostring(self._fxSeatMine)
-            .. " other=" .. tostring(self._fxSeatOther) .. " got=" .. tostring(fxSeat))
+        print("[Popup][Client][WARN] P7_PopupFx 未定位 renderer from=" .. tostring(from) ..
+            " seat=" .. tostring(fxSeat) .. " mine=" .. tostring(self._fxSeatMine)
+            .. " other=" .. tostring(self._fxSeatOther))
         return
     end
     print("[Popup][Client] P7_PopupFx from=" .. tostring(from) .. " seat=" .. tostring(fxSeat)
@@ -537,24 +550,89 @@ function TetrisClientBattle:_setupMode(realCount)
     end
 end
 
--- [P7] 应用服务端下发的盘面基底（seats 为两个 seat 表，按 playerKey 匹配自己/对手）。
+-- [P7 控制权] 按本地 pawn 与两个盘面中心的水平距离判定「我方盘」。
+-- 坐标单位：pawn 位置来自 Class API=cm，盘面 origin/right 来自 BoardTransform=m；比较前统一换算成 m。
+-- 返回 { mineIdx=1|2, px, py, d0, d1 }；失败返回 nil, 原因。
+function TetrisClientBattle:_resolveSeatsByPosition(seats)
+    local s0, s1 = seats[1], seats[2]
+    if type(s0) ~= "table" or type(s1) ~= "table" then return nil, "seat 数据不完整" end
+    if not (s0.origin and s0.right and s1.origin and s1.right) then return nil, "seat 基底缺失" end
+
+    -- Game:GetPlayerCharacterByPlayerKey(nil) 在客户端省略 key 即本地 pawn（LuaHint @realm Both）。
+    local okPawn, pawn = pcall(function()
+        return Game:GetPlayerCharacterByPlayerKey(nil)
+    end)
+    if not okPawn or not pawn then return nil, "未取到本地 pawn" end
+    local okLoc, loc = pcall(function() return pawn:K2_GetActorLocation() end)
+    if not okLoc or not loc or loc.X == nil or loc.Y == nil then
+        return nil, "本地 pawn 坐标不可用"
+    end
+    local px, py = (tonumber(loc.X) or 0) / 100.0, (tonumber(loc.Y) or 0) / 100.0  -- cm → m
+
+    -- origin = 左上角第 1 格中心；盘心 = origin + right * ((Cols-1)*step/2)。
+    local cols = (Config.Board or {}).Cols or 10
+    local halfW = (((tonumber(cols) or 10) - 1) * STEP_M) / 2.0
+    local function centerXY(s)
+        local r = s.right
+        return {
+            X = (tonumber(s.origin.X) or 0) + (tonumber(r.X) or 0) * halfW,
+            Y = (tonumber(s.origin.Y) or 0) + (tonumber(r.Y) or 0) * halfW,
+        }
+    end
+    local c0, c1 = centerXY(s0), centerXY(s1)
+    local function dist2(c)
+        local dx, dy = px - c.X, py - c.Y
+        return dx * dx + dy * dy
+    end
+    local d0, d1 = dist2(c0), dist2(c1)
+    return { mineIdx = (d0 <= d1) and 1 or 2, px = px, py = py, d0 = d0, d1 = d1 }
+end
+
+-- [P7] 应用服务端下发的盘面基底。
+-- 【控制权】主判据 = 本地 pawn 到盘面中心距离（近者为我方盘），必须早于 SetBasis/3D 挂件生成；
+-- 坐标取不到时才回退 selfKey 匹配，再退 seat0 兜底（仅单人/异常场景）。
 function TetrisClientBattle:OnBoardTransform(seats)
     if type(seats) ~= "table" or #seats < 2 then return end
     local mine, other = nil, nil
     local mineIdx, otherIdx = nil, nil
-    for i, s in ipairs(seats) do
-        if type(s) == "table" and s.origin and s.right then
-            if s.playerKey == self.selfKey and s.playerKey ~= 0 then
-                mine, mineIdx = s, i
-            elseif not other then
-                other, otherIdx = s, i
+
+    local okPos, posInfo, posErr = pcall(function() return self:_resolveSeatsByPosition(seats) end)
+    if okPos and type(posInfo) == "table" and posInfo.mineIdx then
+        mineIdx = posInfo.mineIdx
+        otherIdx = (mineIdx == 1) and 2 or 1
+        print("[P7][Battle][Seat] 坐标判据生效: pawn=(" .. tostring(posInfo.px) .. "," ..
+            tostring(posInfo.py) .. ")m d0=" .. tostring(math.sqrt(posInfo.d0)) ..
+            "m d1=" .. tostring(math.sqrt(posInfo.d1)) .. "m → 我方 seat" .. tostring(mineIdx - 1) ..
+            " selfKey=" .. tostring(self.selfKey))
+        mine, other = seats[mineIdx], seats[otherIdx]
+        if type(mine) ~= "table" or type(other) ~= "table" or
+           not mine.origin or not mine.right or not other.origin or not other.right then
+            mine, other, mineIdx, otherIdx = nil, nil, nil, nil
+        end
+    else
+        local reason = (not okPos) and tostring(posInfo) or tostring(posErr or "坐标判据失败")
+        print("[P7][Battle][Seat] 坐标判据不可用(" .. reason .. ")，回退 selfKey/占位兜底")
+    end
+
+    if not mineIdx then
+        for i, s in ipairs(seats) do
+            if type(s) == "table" and s.origin and s.right then
+                if s.playerKey == self.selfKey and s.playerKey ~= 0 then
+                    mine, mineIdx = s, i
+                elseif not other then
+                    other, otherIdx = s, i
+                end
             end
         end
+        -- 单人时若 selfKey 未匹配（如 selfKey=0 或读取晚于广播），退化为 seat0=自己、seat1=AI/对手
+        if not mine then mine, mineIdx = seats[1], 1 end
+        -- [修复] other 不能与 mine 同座：selfKey=0 时上面的循环会把 seat0 先塞进 other。
+        if not other or other == mine then
+            otherIdx = (mineIdx == 1) and 2 or 1
+            other = seats[otherIdx]
+        end
     end
-    -- 单人时若 selfKey 未匹配（如 selfKey=0 或读取晚于广播），退化为 seat0=自己、seat1=AI/对手
-    if not mine then mine, mineIdx = seats[1], 1 end
-    if not other then other, otherIdx = seats[2], 2 end
-    if not mine or not other then return end
+    if not mine or not other or not mine.origin or not mine.right or not other.origin or not other.right then return end
     -- [特效客户端化] 记录几何 seat(0/1，=索引-1) 到我方/对手的映射，供 clearFx 事件选 renderer
     self._fxSeatMine = (mineIdx or 1) - 1
     self._fxSeatOther = (otherIdx or 2) - 1
@@ -570,17 +648,19 @@ function TetrisClientBattle:OnBoardTransform(seats)
     -- [BG] 必须先定模式注入难度图键，再生成挂件，否则挂件首帧会灌成 Human
     self:_setupMode(realCount)
     if self.localRenderer then
-        self.localRenderer:SetBasis(mine.origin, mine.right)
+        self.localRenderer:SetBasis(mine.origin, mine.right, mineIdx)
         pcall(function() self.localRenderer:Update(self.localGame:BuildRenderState()) end)
-        pcall(function() self.localRenderer:EnsureBackgroundWidget(1) end)
+        -- [控制权] boardIndex 用坐标判据得到的真实 seat+1，不能用写死的 1/2：
+        -- 我方盘可能是 seat1，此时 3D 挂件的朝向偏置/索引必须跟物理盘面走。
+        pcall(function() self.localRenderer:EnsureBackgroundWidget(mineIdx) end)
         -- [视角] 我方盘只生成大框；对方盘只生成小框（分数映射保持原样）
-        pcall(function() self.localRenderer:EnsureSceneWidgets(1, "big") end)
+        pcall(function() self.localRenderer:EnsureSceneWidgets(mineIdx, "big") end)
         self:_reportBigFrame()
     end
     if self.oppRenderer then
-        self.oppRenderer:SetBasis(other.origin, other.right)
-        pcall(function() self.oppRenderer:EnsureBackgroundWidget(2) end)
-        pcall(function() self.oppRenderer:EnsureSceneWidgets(2, "small") end)
+        self.oppRenderer:SetBasis(other.origin, other.right, otherIdx)
+        pcall(function() self.oppRenderer:EnsureBackgroundWidget(otherIdx) end)
+        pcall(function() self.oppRenderer:EnsureSceneWidgets(otherIdx, "small") end)
     end
     -- [Skin] 挂件已生成，再补一次换皮（_startBattle 时 renderer 尚未创建，皮肤键没落到实例上）
     print("[BG] 盘面就绪 onBackgroundReady=" .. tostring(self.onBackgroundReady ~= nil))

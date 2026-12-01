@@ -1568,13 +1568,23 @@ TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- 走与其它新面板（押注/签到/结算）相同的 PanelClientKey + ClientLoadUMGResAsync 加载路径。
 -- key 为 nil/未注册时自动回退到 SkillSelect.StartPanel/StartBtn 预置面板。
 TetrisConfig.StartScreen = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-6032-f764b28c3cf37d1921173d35d3f67a021b1a38d921cb7590a101c7f3db1d9107",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6045-47d8c3b9c12cb71264a52a4aef1dc50dc27c91b2a1e67848b5e2f224a8d4ce32",
     -- 开始界面三语图片：控件名 → {zh, en, ar} 的 ImagePreset key。
     -- 当前只登记「开始游戏」按钮；标题图不做多语言，其余 startbtn_* 待提供 key 后填入即可生效。
     LangImages = {
         startpanel_startbtn = {
             "23_ImagePreset_181443359919190", "23_ImagePreset_181441611429037", "23_ImagePreset_181441068320999",
         },
+    },
+    -- 按钮说明文本三语 {zh, en, ar}：控件名 → 文案。切语言时由 StartPanelClient:RefreshLang 重刷。
+    LabelTexts = {
+        text_0   = { "排行榜", "Ranking",  "الترتيب" },
+        text_1   = { "语言",   "Language", "اللغة" },
+        text_2   = { "帮助",   "Help",     "مساعدة" },
+        text_3   = { "声音",   "Sound",    "الصوت" },
+        text_zb  = { "装扮",   "Dress Up", "الزي" },
+        text_qd  = { "签到",   "Check In", "تسجيل الدخول" },
+        text_cj  = { "成就",   "Achieve",  "الإنجازات" },
     },
 }
 -- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou)/group_0..3/title/yes/tip/mask(mask_tip)）。

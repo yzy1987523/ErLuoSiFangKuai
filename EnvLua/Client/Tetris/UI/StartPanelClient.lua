@@ -45,18 +45,6 @@ local BTNS = {
     { name = "addicon", key = "onBuyBeans" },
 }
 
--- 按钮文本说明：UI 在各按钮下新增的子控件，按控件名取到后直接 SetTextContent
--- （与 dou_value 豆子文本同一条链路）。键 = 文本控件名，值 = 显示文案。
-local BTN_LABELS = {
-    text_0 = "排行榜",
-    text_1 = "语言",
-    text_2 = "帮助",
-    text_3 = "声音",
-    text_zb = "装扮",
-    text_qd = "签到",
-    text_cj = "成就",
-}
-
 -- 资源 key：新路径读 PanelClientKey（51_UMGPreset_CustomAsset），
 -- 兼容旧配置 ClientPanelKey（52_UMGCanvasPreset），避免同步不及时导致 nil。
 local function panelKey()
@@ -141,16 +129,6 @@ function StartPanelClient:_showAll()
         end
     end
     self.beansText = self:_widget(BEANS_TEXT)
-    -- 新增按钮说明文本：多语言=语言、详细帮助=帮助（0.3s 补写 _showAll 也会再刷一次）
-    for name, text in pairs(BTN_LABELS) do
-        local w = self:_widget(name)
-        if w then
-            pcall(function() w:SetTextContent(text) end)
-            print("[StartPanel][Label] name=" .. name .. " text=" .. text)
-        else
-            print("[StartPanel][Label] 控件未找到 name=" .. name)
-        end
-    end
     local langMap = (Config.StartScreen or {}).LangImages or {}
     for name in pairs(langMap) do
         if not self.widgets[name] then
@@ -187,6 +165,20 @@ function StartPanelClient:RefreshLang()
             end
             print("[StartPanel][Lang] name=" .. tostring(name) .. " lang=" .. tostring(lang) ..
                 " key=" .. key .. " ref=" .. tostring(ref ~= nil) .. " widget=" .. tostring(w ~= nil))
+        end
+    end
+    -- 按钮说明文本三语（排行榜/语言/帮助/声音/装扮/签到/成就）
+    local labelMap = (Config.StartScreen or {}).LabelTexts or {}
+    for name, arr in pairs(labelMap) do
+        local text = type(arr) == "table" and arr[lang] or nil
+        if type(text) == "string" then
+            local w = self.widgets[name] or self:_widget(name)
+            if w then
+                pcall(function() w:SetTextContent(text) end)
+                print("[StartPanel][Label] name=" .. name .. " lang=" .. lang .. " text=" .. text)
+            else
+                print("[StartPanel][Label] 控件未找到 name=" .. name)
+            end
         end
     end
 end
