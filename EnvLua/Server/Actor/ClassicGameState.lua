@@ -845,9 +845,9 @@ function ClassicGameState:StartAI()
             pcall(function() self._p3Driver:Stop() end)  -- 停旧定时器/推进
             self._p3Driver = nil
         end
-        -- [AI 下落速度] 单人打 AI 时双方同速：服务端 AI 盘与客户端真人盘取同一 FallInterval
-        -- （简单0.8 / 普通0.3 / 困难0.1 秒每格）；真人对战没有 AI driver，双方都保持原速。
-        local fallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval(self._aiLevelKey)) or nil
+        -- [AI 下落速度] 单人打 AI 时两块盘分开配置：真人盘 FallInterval（0.8/0.3/0.1），
+        -- AI 盘 AIFallInterval（0.8/0.22/0.05 秒每格）。快档步长直接取该间隔。
+        local aiFallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval(self._aiLevelKey)) or nil
         self._p3Driver = Driver:new(self, {
             quality = self._aiQuality or 0.8,
             skillKey = self._aiSkillKey,          -- AI 用与玩家相同的技能
@@ -855,10 +855,10 @@ function ClassicGameState:StartAI()
             pieceQueue = self._pieceQueue,        -- [PieceQueue] 与真人同源序列；nil 时 AI 回退本地随机
             -- [单人初始盘面] 与真人盘同一份配置，AI 盘按所选难度预填；双人 nil 不预填。
             initialLayout = (TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(self._aiLevelKey)) or nil,
-            gravityInterval = fallInterval,       -- AI 盘逐格下落间隔（秒）；nil 时回退 Board 原重力
+            gravityInterval = aiFallInterval,     -- AI 盘逐格下落间隔（秒）；nil 时回退 Board 原重力
         })
         self._p3Driver:Start()
-        return self._p3Driver, fallInterval
+        return self._p3Driver, aiFallInterval
     end)
     print("[P5][Server/GS] StartAI = " .. tostring(okDrv) .. " " .. tostring(okDrv and "" or drvOrErr) ..
         " AI下落间隔=" .. tostring(okDrv and aiFallInterval or "-") .. "s")
@@ -1694,8 +1694,8 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
         self._aiLevelKey = nil   -- 双人绝不预填，也清掉上一局可能残留的单人难度
         print("[P5][Server/GS] P5_RequestAI 忽略：当前是双人模式(" .. tostring(playerCount) .. "人)")
     else
-        -- [单人初始盘面] 难度 key 决定 AI 盘与权威影子盘的预填配置；未知 key 不预填。
-        if TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(difficultyKey) then
+        -- [难度透传] 只认档位是否存在；初始布局开关与速度分开读取，不能让未配布局时 AI 速度退回 0.8。
+        if TetrisConfig.IsDifficultyKey and TetrisConfig.IsDifficultyKey(difficultyKey) then
             self._aiLevelKey = difficultyKey
         else
             self._aiLevelKey = nil

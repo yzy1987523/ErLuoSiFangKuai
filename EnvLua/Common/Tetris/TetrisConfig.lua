@@ -1700,12 +1700,14 @@ TetrisConfig.AI = {
     -- Rows=数组(索引1=顶行)；ByRow=字典 {[row]=字符串}，行号 1=顶、Board.Rows=20=底。
     -- 字符串每字符一列：'.'=空，'1'~'7'=方块色，'8'=垃圾块，'9'~'12'=道具块；避免占用顶部 1~4 行（spawn 区）。
     -- 三份的 ByRow 由用户自行填写，直接改各自的 ByRow 即可。
-    -- FallInterval：单人打 AI 时【真人与 AI 双方盘】的逐格下落间隔（秒，越小越快）：简单0.8 / 普通0.3 / 困难0.1。
-    -- 双人对战没有难度选择，双方都走 Timing.GravityIntervalByLevel（原速 0.8）。
+    -- FallInterval：单人打 AI 时【真人盘】的逐格下落间隔（秒，越小越快）：简单0.8 / 普通0.3 / 困难0.1。
+    -- AIFallInterval：单人打 AI 时【AI 盘】的逐格下落间隔（秒）：简单0.8 / 普通0.22 / 困难0.05。
+    -- 两块盘分开配置；双人对战没有难度选择，双方都走 Timing.GravityIntervalByLevel（原速 0.8）。
     DifficultyLevels = {
         Easy = {
             Quality = 0.55,
             FallInterval = 0.8,
+            AIFallInterval = 0.8,
             Name = { "小白", "Beginner", "مبتدئ" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1715,6 +1717,7 @@ TetrisConfig.AI = {
         Normal = {
             Quality = 0.80,
             FallInterval = 0.3,
+            AIFallInterval = 0.22,
             Name = { "强敌", "Strong Opponent", "خصم قوي" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1724,6 +1727,7 @@ TetrisConfig.AI = {
         Hard = {
             Quality = 1.00,
             FallInterval = 0.1,
+            AIFallInterval = 0.05,
             Name = { "大师", "Master", "خبير" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1743,12 +1747,28 @@ function TetrisConfig.GetInitialLayout(key)
     return cfg
 end
 
--- 单人按难度 key 取 AI 对战双方的逐格下落间隔（秒）：Easy=0.8 / Normal=0.3 / Hard=0.1。
--- 双人/未知难度返回 nil，此时双方都走 Timing.GravityIntervalByLevel（原速 0.8）。
-function TetrisConfig.GetAIFallInterval(key)
+-- 是否为已配置的单人 AI 难度档位（只认档位存在，不受 InitialLayout 开关影响）。
+function TetrisConfig.IsDifficultyKey(key)
+    local levels = TetrisConfig.AI and TetrisConfig.AI.DifficultyLevels
+    return type(levels) == "table" and type(key) == "string" and type(levels[key]) == "table"
+end
+
+-- 单人按难度 key 取真人盘逐格下落间隔（秒）：Easy=0.8 / Normal=0.3 / Hard=0.1。
+-- 双人/未知难度返回 nil，此时走 Timing.GravityIntervalByLevel（原速 0.8）。
+function TetrisConfig.GetHumanFallInterval(key)
     local levels = TetrisConfig.AI and TetrisConfig.AI.DifficultyLevels
     local level = (key ~= nil and levels and levels[key]) or nil
     local v = level and tonumber(level.FallInterval)
+    if v and v > 0 then return v end
+    return nil
+end
+
+-- 单人按难度 key 取 AI 盘逐格下落间隔（秒）：Easy=0.8 / Normal=0.22 / Hard=0.05。
+-- 双人/未知难度返回 nil，此时 AI 盘回退 Timing.GravityIntervalByLevel（原速 0.8）。
+function TetrisConfig.GetAIFallInterval(key)
+    local levels = TetrisConfig.AI and TetrisConfig.AI.DifficultyLevels
+    local level = (key ~= nil and levels and levels[key]) or nil
+    local v = level and tonumber(level.AIFallInterval)
     if v and v > 0 then return v end
     return nil
 end
@@ -2101,9 +2121,10 @@ TetrisConfig.Skin = {
     },
 
     -- 4) 头像：HUD 头像 icon 换图。key 全部来自装扮界面 SkinConfig.Items 的 imageKey。
-    --    id=0 不配图 = 沿用服务端分配的 AvatarPresets 序号图；id=38~40 没有 imageKey 也不配图。
+    --    id=0 = head_0 默认头像，覆盖 ClientUI 先写入的服务端随机序号图。
     Avatar = {
         ImageKeys = {
+            [0]  = "23_ImagePreset_181442811470122",  -- head_0：默认头像
             [14] = "23_ImagePreset_181442811470122", [15] = "23_ImagePreset_181444359491332",
             [16] = "23_ImagePreset_181444273549598", [17] = "23_ImagePreset_181443152097162",
             [18] = "23_ImagePreset_181443850662624", [19] = "23_ImagePreset_181442808150795",

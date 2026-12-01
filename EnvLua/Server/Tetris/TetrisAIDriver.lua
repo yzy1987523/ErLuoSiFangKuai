@@ -10,7 +10,8 @@ local TetrisAIDriver = {}
 TetrisAIDriver.__index = TetrisAIDriver
 
 -- 难度档位：按 quality 阈值划分（与 GameState 背景键 <=0.6/<=0.9 一致）；
--- 现在只用于技能释放等待回合数，下落速度一律走难度配置的 FallInterval（0.8/0.3/0.1 秒每格）。
+-- 现在只用于技能释放等待回合数。下落速度：真人盘走 FallInterval（0.8/0.3/0.1），
+-- AI 盘走 AIFallInterval（0.8/0.22/0.05 秒每格）。
 --   easy   (<=0.6)：技能等 5 回合
 --   normal (<=0.9)：技能等 3 回合
 --   hard   (>0.9) ：满能量立即放技能
@@ -18,6 +19,11 @@ local function tierOf(quality)
     if quality <= 0.6 then return "easy" end
     if quality <= 0.9 then return "normal" end
     return "hard"
+end
+
+-- 把秒数换算成当前调度步数；快档步长 0.22/0.05 时，动画/落石仍按配置秒数对齐。
+local function stepsFor(seconds, step)
+    return math.max(1, math.floor(seconds / (step or 0.1) + 0.5))
 end
 
 function TetrisAIDriver:new(host, opts)
@@ -30,9 +36,20 @@ function TetrisAIDriver:new(host, opts)
     o.pieceQueue = opts.pieceQueue or nil
     -- [单人初始盘面] 与真人盘同一份 layout（按所选难度）；nil=双人/无配置，不预填。
     o.initialLayout = opts.initialLayout or nil
-    -- [AI 下落速度] 难度配置的逐格下落间隔（秒）；nil=回退 Board 原重力（0.8）。只影响 AI 盘。
+    -- [AI 下落速度] AI 盘专用逐格间隔（秒）；nil=回退 Board 原重力（0.8）。
     o.gravityInterval = tonumber(opts.gravityInterval) or nil
-    o.interval = opts.interval or 0.15        -- AI 决策/推进步长（秒）
+    local step = tonumber(opts.interval) or 0.1
+    if step <= 0 then step = 0.1 end
+    -- 快档（<=0.3s）直接用逐格间隔做步长，避免 Normal=0.22 被 0.1 步长量化出节奏抖动；
+    -- 慢档保持 0.1s 步长，快照/动画不至于过疏。
+    o.interval = step
+    if o.gravityInterval and o.gravityInterval > 0 then
+        if o.gravityInterval <= 0.3 then
+            o.interval = o.gravityInterval
+        else
+            o.interval = math.min(step, o.gravityInterval)
+        end
+    end
     o.snapshotEvery = opts.snapshotEvery or 3 -- 每 N 步广播一次快照
     o.board = nil
     o.running = false
@@ -60,7 +77,7 @@ function TetrisAIDriver:Start()
     -- [PieceQueue] 从源头注入统一序列：Board:new 内 reset 已 fillQueue+spawn 出首块（序列[1]），
     -- 不能再额外 spawn（原第 56 行已删），否则 AI 首块变序列[2]，与真人错开一位。
     self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0, self.initialLayout)
-    -- [AI 下落速度] 与真人盘注入同一份难度间隔：两块盘统一走 board:getGravityInterval()。
+    -- [AI 下落速度] AI 盘专用间隔（AIFallInterval）注入 Board；真人盘另走 FallInterval。
     if self.gravityInterval then self.board.gravityIntervalOverride = self.gravityInterval end
     -- [单人初始盘面] 与真人盘一致：预填满行按同一开关开局无分消除（不计分/不污染 combo）。
     if self.initialLayout and self.initialLayout.AutoClearOnStart then
@@ -170,7 +187,7 @@ function TetrisAIDriver:_advanceClear(b)
                 local hold = (type(cl.NormalCollapseHold) == "number") and cl.NormalCollapseHold or 0
                 collapseWait = fxDur + hold
             end
-            self._clearWait = math.max(1, math.floor(collapseWait / (self.interval or 0.1) + 0.5))
+            self._clearWait = stepsFor(collapseWait, self.interval)
             print("[ClearDbg][AI] showRows 等待=" .. tostring(self._clearWait) .. "步 特效=" .. tostring(fxDur)
                 .. "s 坍塌等待=" .. tostring(collapseWait) .. "s")
         end
@@ -186,7 +203,7 @@ function TetrisAIDriver:_advanceClear(b)
             local ok, err = pcall(function() b:applyClearCollapse() end)
             if not ok then print("[ClearDbg][AI][ERR] applyClearCollapse 报错: " .. tostring(err)) end
             self._clearPhase = "showCollapse"
-            self._clearWait = 3   -- 3 步 × 0.1s ≈ 0.3s 展示坍塌后阵列
+            self._clearWait = stepsFor(0.3, self.interval)  -- 0.3s 展示坍塌后阵列，步长变快也保持秒数
             print("[ClearDbg][AI] clearing 已坍塌，等待出块")
             return
         elseif self._clearPhase == "showCollapse" then
@@ -303,7 +320,7 @@ function TetrisAIDriver:_step()
                 end
                 self._clearIsRockfall = true
                 self._clearPhase = "showRows"
-                self._clearWait = 6
+                self._clearWait = stepsFor(0.6, self.interval)  -- 落石前摇 0.6s，步长变快也保持秒数
                 self:_broadcastSnapshot()
             end
             -- 交回主状态机驱动分阶段（下面不 return，继续走 _advanceClear）
@@ -326,19 +343,20 @@ function TetrisAIDriver:_step()
     -- 提前 spawn 破坏分阶段过程（客户端就看不到满行消失→坍塌的过程）。
     local busy = b.clearing or b.lockPaused
     if not b.isGameOver and not busy then
+        -- [AI 下落速度] 出块→规划→重力在同一推进步完成，去掉「规划占一步」的额外延迟。
         if not b:getActive() then
             pcall(function() b:advance("aiIdle") end)   -- 统一门禁：落石轮次在 lock 后消费，此处仅空盘兜底出块
-            self._fallElapsed = 0
-        elseif self.aiSeq ~= b.spawnSeq then
-            -- 新块：规划一次（旋转+平移到位），本步暂不下落
-            self:_planPiece(b)
-            self._fallElapsed = 0
-            -- [回合] 每个新方块判定一次是否释放技能（回合累计在 _maybeCastSkill 内、有能量后才计）
-            self:_maybeCastSkill(b)
-        else
-            -- [AI 下落速度] 单人打 AI 时双方同速：真人与 AI 盘都注入同一 FallInterval（0.8/0.3/0.1），
-            -- 这里统一走 board:getGravityInterval()；不再用 tier 区分 hardDrop/每步软降。
-            -- tier 只用于技能释放等待回合数；真人对战没有 AI driver，速度不变。
+        end
+        local active = b:getActive()
+        if active then
+            if self.aiSeq ~= b.spawnSeq then
+                self:_planPiece(b)
+                self._fallElapsed = 0
+                -- [回合] 每个新方块判定一次是否释放技能（回合累计在 _maybeCastSkill 内、有能量后才计）
+                self:_maybeCastSkill(b)
+            end
+            -- [AI 下落速度] 两块盘分开配置：真人盘 FallInterval，AI 盘 AIFallInterval。
+            -- AI 盘走 board:getGravityInterval()（由 AIFallInterval 注入），逐格 softDrop。
             local gInterval = 0.8
             pcall(function() gInterval = b:getGravityInterval() or 0.8 end)
             self._fallElapsed = (self._fallElapsed or 0) + self.interval
@@ -350,6 +368,8 @@ function TetrisAIDriver:_step()
                     pcall(function() b:lockPiece() end)
                 end
             end
+        else
+            self._fallElapsed = 0
         end
     end
 

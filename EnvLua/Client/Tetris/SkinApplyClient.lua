@@ -77,12 +77,12 @@ function SkinApplyClient.Apply(ui, selfKey, oppKey, localRenderer, oppRenderer, 
         end
     end
 
-    -- 2) 头像 icon：仅装备了具名头像才覆盖服务端分配的序号图
+    -- 2) 头像 icon：必须覆盖 ClientUI 先写入的服务端随机序号图。
+    --    avatar=0 时 SkinUtil.ImageKey 回落到 ImageKeys[0]=head_0，即默认头像。
+    --    AI 对手 theirs=nil，不在这里写图，保留 ClientUI 写入的 AI 专属头像。
     local A = Config.AvatarUI or {}
-    if mine.avatar > 0 then
-        writeImage(ui, A.SelfAvatarIcon, SkinUtil.ImageKey("avatar", mine.avatar), "我方头像")
-    end
-    if theirs and theirs.avatar > 0 then
+    writeImage(ui, A.SelfAvatarIcon, SkinUtil.ImageKey("avatar", mine.avatar), "我方头像")
+    if theirs then
         writeImage(ui, A.OppAvatarIcon, SkinUtil.ImageKey("avatar", theirs.avatar), "对方头像")
     end
 

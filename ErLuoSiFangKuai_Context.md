@@ -380,12 +380,12 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **数据流**：客户端 `TetrisClient:_startBattle` 双人时把 `battle.aiLevelKey` 强制置 nil → `TetrisClientBattle:Start` 本地盘 `Board:new(queue,len,layout)` → `_tryBeginFall` 按同一 layout 的 `AutoClearOnStart` 无分消行；单人 `_setupMode` 把难度 key 作为 `P5_RequestAI(quality,skillKey,difficultyKey)` 第 3 参上报 → 服务端缓存 `_aiLevelKey` → `StartAI` 把 layout 传给 `TetrisAIDriver`（AI 盘 `Board:new(queue,len,layout)` + 同样开局无分消行）；权威影子盘 `Auth_Piece` 首次创建时按同一 layout 预填并做同样开局消行，避免权威分数对账错位。Board 改造：`new/reset/applyInitialLayout` 支持可选 layout 参数，**不再读全局 config 兜底**。
 - **验证状态**：8 个改动文件 Lua 块配对/括号计数与 HEAD 基线 delta=0（无 Lua 解释器，未做真机实跑）。**待实跑**：单人选 Easy/Normal/Hard 应看到各自配置盘、双方一致；双人开局空盘；`[PQ][Battle] 预填=true/false`、`[P5][Server/GS] P5_RequestAI ... 难度=`、`[P3][AIDriver] 开局预填消行`、`[Auth][Server/GS] 影子盘开局预填消行` 日志；确认 `[Auth][Client][WARN] 权威不一致` 不因预填而出现。
 
-## AI 难度下落速度（2026-11-30，已部署待实跑）
-- 用户口径（2026-11-30 纠正）：**单人打 AI 时【真人与 AI 双方盘】都按所选难度 0.8/0.3/0.1 秒每格下落**；只有**真人对战保持原速 0.8**（无难度选择）。
-- 配置：`Common/Tetris/TetrisConfig.lua` → `AI.DifficultyLevels.<key>.FallInterval`（0.8/0.3/0.1），统一经 `TetrisConfig.GetAIFallInterval(key)` 读取（未知/双人 key 返回 nil）。
-- 两块盘共用同一取值：`TetrisClientBattle:Start` 在单人时把该值注入真人盘 `board.gravityIntervalOverride`；服务端 `StartAI` 传给 `TetrisAIDriver`，driver 在 `Start` 注入 AI 盘同一字段。`Common/TetrisBoard:getGravityInterval()` 优先返回该 override，无 override 时回退 `Timing.GravityIntervalByLevel={0.8}`。
-- `TetrisAIDriver._step` 改为三档统一按 `b:getGravityInterval()` 累计时间逐格 `softDrop`，触底失败即 `lockPiece`；**移除旧 hard 档直接 hardDrop、normal 档每 0.1s 一格的行为**。`tier` 仅保留技能释放等待回合数用途（easy 5 / normal 3 / hard 0）。双人无 AI driver、客户端也不注入难度 → 双方仍走原速。
-- **待实跑**：看 `[PQ][Battle] ... 下落间隔=0.8/0.3/0.1s` 与 `[P5][Server/GS] StartAI ... AI下落间隔=...s` 两处一致；肉眼单人和 AI 两块盘同速、三档有区分；双人两盘保持原速且无 AI 日志。
+## AI 难度下落速度（2026-11-30 建立，2026-12-01 改为双表）
+- 用户口径（最新）：**单人打 AI 时两块盘分开**——真人盘 Easy/Normal/Hard = 0.8/0.3/0.1 秒每格；AI 盘 = 0.8/0.22/0.05 秒每格。**真人对战保持原速 0.8**（无难度选择）。
+- 配置：`Common/Tetris/TetrisConfig.lua` → `AI.DifficultyLevels.<key>.FallInterval`（真人）与 `.AIFallInterval`（AI）。读取分别走 `TetrisConfig.GetHumanFallInterval(key)` / `TetrisConfig.GetAIFallInterval(key)`；未知/双人 key 返回 nil。`IsDifficultyKey(key)` 只认档位存在，不与 `InitialLayout.Enabled` 绑定。
+- 数据流：`TetrisClientBattle:Start` 用真人间隔注入本地盘 `board.gravityIntervalOverride`；服务端 `P5_RequestAI(quality,skillKey,difficultyKey)` 用 `IsDifficultyKey` 缓存 `_aiLevelKey`，`StartAI` 用 AI 间隔传给 `TetrisAIDriver`，driver 在 `Start` 注入 AI 盘同一字段。`Board:getGravityInterval()` 优先返回 override，无 override 回退 `Timing.GravityIntervalByLevel={0.8}`。
+- `TetrisAIDriver`：`interval` 调度步长对快档（<=0.3s）直接取 AIFallInterval（Normal=0.22 不会因 0.1 步长产生节奏抖动，Hard=0.05 精确生效），慢档保持 0.1s 步长；出块→规划→重力在同一 `_step` 完成，消除「规划占一步」的额外延迟；消行动画/落石步数由秒数换算，步长变快也不改动画时长。`tier` 仅保留技能释放等待回合数用途（easy 5 / normal 3 / hard 0）。双人无 driver、客户端也不注入难度 → 双方仍走原速。
+- **待实跑**：日志 `[PQ][Battle] ... 真人下落间隔=0.8/0.3/0.1s` 与 `[P5][Server/GS] StartAI ... AI下落间隔=0.8/0.22/0.05s`；单人三档肉眼真人盘依次变快、AI 盘比真人更快（Hard 明显约 2 倍）；双人两盘保持原速且无 AI 日志。若 AI 仍慢，先看这两条日志与 `P5_RequestAI ... 难度=` 是否为期望档位。
 
 ## 经验与欢乐豆奖励口径调整（2026-12-01，已改代码待实跑）
 - **用户确认口径**：人机（单人打 AI）整场最终结算 1 次给真人加经验和豆，按难度 Easy/Normal/Hard = 100/150/200，**两项同值、胜负都发**；PVP 胜利总经验改为 200（完赛 50 + 胜利 150，输仍 50）；人机**只加经验/豆**，仍不计 PvPTotal/PvPWin/WonBeans/成就/胜场榜。旧口径（2026-11-29「人机不加经验不发豆」）作废，以本条为准。
