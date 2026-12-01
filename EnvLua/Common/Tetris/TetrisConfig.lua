@@ -1583,7 +1583,7 @@ TetrisConfig.StartScreen = {
 -- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou)/group_0..3/title/yes/tip/mask(mask_tip)）。
 -- 真人对战：点开始 → 押注界面（跳过 AI 难度）→ 选 0/100/200/500 → yes 确认 → 双端押注齐 → 成功提示 1s → 技能选择。
 TetrisConfig.Yazhu = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-6913-c5f047295d8e11073c32b97e35a73f07b5790d99b3ccca5d89052b0d4b3e7d8d",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6929-3493271b0cdeb01beee0d5bf0bed78ff9b404934a6c2b6ed693a450e656ea292",
     -- 4 个押注选项金额（与 group_0..3 一一对应，value_X 写代码写入）
     Options = { 0, 100, 200, 500 },
     DefaultAmount = 100,             -- 余额 >= 100 时默认押 100，否则默认押 0
