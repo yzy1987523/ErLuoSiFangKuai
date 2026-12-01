@@ -550,13 +550,25 @@ function ClientRenderer:_paintBigFrame(tries)
         pcall(function() w:SetVisible(ref ~= nil) end)
         if not ref then
             self[lastKey] = nil
-        elseif self[lastKey] ~= t then
-            self[lastKey] = t
-            pcall(function() w:SetImageContent(ref) end)
+        else
+            if self[lastKey] ~= t then
+                self[lastKey] = t
+                pcall(function() w:SetImageContent(ref) end)
+            end
+            -- Hold/Next 控件复用同一实例，且 UMG 可能异步重建，故每次灌图都同步颜色：
+            -- 道具（类型 >= Item.TypeMin，含 9/10/11/12）强制白色，普通方块按 PieceTint 染色。
+            -- 道具时若不写白色，会残留上一个普通方块的 tint，显示成上一块的颜色。
             local item = type(Config.IsItemType) == "function" and Config.IsItemType(t)
             local c = (not item and tints) and tints[t] or nil
-            local color = c and Game:ConstructFVectorByLuaTable({ X = c.X, Y = c.Y, Z = c.Z }) or nil
-            if color then pcall(function() w:SetImageColor(color) end) end
+            pcall(function()
+                local colorVec
+                if item then
+                    colorVec = Game:ConstructFVectorByLuaTable({ X = 1, Y = 1, Z = 1 })
+                elseif c then
+                    colorVec = Game:ConstructFVectorByLuaTable({ X = c.X, Y = c.Y, Z = c.Z })
+                end
+                if colorVec then w:SetImageColor(colorVec) end
+            end)
         end
         return true
     end
