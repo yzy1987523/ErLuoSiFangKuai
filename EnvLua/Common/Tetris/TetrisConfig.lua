@@ -840,6 +840,11 @@ TetrisConfig.UI = {
 
     -- 对手分数文本控件：显示 self.opponent.board.score（对战 / 人机通用）
     OpponentScoreLabel = ci("1_CreativeInstance_23643901269754603"),
+    -- [BO3] 整场比分 / 赛制文本控件（对局 HUD 内的文本组件）：
+    --   MatchScoreLabel = win_value，方向【对方 ：我方】，左右各 3 个空格，如 "0   ：   1"
+    --   MatchRoundLabel = win_title，固定显示 "BO3"，不随回合变化
+    MatchScoreLabel = ci("1_CreativeInstance_23643899913852340"),
+    MatchRoundLabel = ci("1_CreativeInstance_23643901261280074"),
 }
 
 -- ===================== 道具消除提示图登记（编辑器编号 02/03/04） =====================
@@ -1521,18 +1526,6 @@ TetrisConfig.AvatarUI = {
         Easy   = "23_ImagePreset_181442230665639",   -- head_ai_0
         Normal = "23_ImagePreset_181444571162087",   -- head_ai_1
         Hard   = "23_ImagePreset_181443193193093",   -- head_ai_2
-    },
-    -- [BO3] 头像框上方胜利标记（各2个，默认透明，胜1局点亮第1个、胜2局点亮第2个）。
-    -- 索引 1/2 对应第1/第2胜；未获=透明(SetWidgetImageOpacity 0)、已获=白色(颜色1,1,1 + 透明度1)。
-    WinMarks = {
-        Self = {
-            ci("1_CreativeInstance_23643899327801627"),  -- win_1_0 我方第1胜
-            ci("1_CreativeInstance_23643898491576513"),  -- win_1_1 我方第2胜
-        },
-        Opp = {
-            ci("1_CreativeInstance_23643898831453324"),  -- win_0_0 对方第1胜
-            ci("1_CreativeInstance_23643898316553045"),  -- win_0_1 对方第2胜
-        },
     },
 }
 

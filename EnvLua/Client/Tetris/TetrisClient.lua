@@ -930,7 +930,7 @@ end
 function TetrisClient:_onStartGame()
     -- [BO3] 新的一场：清零临时胜局计数（回合结算不清零，只有回开始界面/点开始才清零）
     self.myWins, self.oppWins = 0, 0
-    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(0, 0) end
+    if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(0, 0) end
     self._allReadyHandled = false   -- 新一局：允许再次处理全员就绪广播
     self._betHandled = false        -- [Yazhu] 新一局：允许再次处理押注完成广播
     self:_requestModeInfo(4)        -- [P7] 点开始时刷新权威模式（此时玩家已生成，避免开局早期误判）
@@ -1293,8 +1293,8 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
     local final = (self.myWins >= 2 or self.oppWins >= 2)
     local winnerIsMe = (self.myWins >= 2)   -- 最终时以此定整场胜者；回合时用本局 win
     if not final then winnerIsMe = (win == true) end
-    -- [BO3] 头像框上方胜利标记：按累计胜局点亮（第1胜亮第1个，第2胜亮第2个）
-    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(self.myWins, self.oppWins) end
+    -- [BO3] 比分文本：方向【对方 ：我方】，赛制固定 BO3，按累计胜局刷新
+    if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(self.oppWins, self.myWins) end
     print("[BO3][Client] 本局win=" .. tostring(win) .. " 累计 my=" .. tostring(self.myWins) ..
           " opp=" .. tostring(self.oppWins) .. " final=" .. tostring(final) ..
           " winnerIsMe=" .. tostring(winnerIsMe) .. " bet=" .. tostring(self.betAmount or 0))
@@ -1360,10 +1360,10 @@ function TetrisClient:_onSettleExit()
     -- 对局清理（服务端胜负上报已由 _endBattle 完成）
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
-    -- [BO3] 回开始界面清零临时胜局/押注 + 胜利标记复位黑
+    -- [BO3] 回开始界面清零临时胜局/押注 + 比分文本复位 0   ：   0
     self.myWins, self.oppWins = 0, 0
     self.betAmount = 0
-    if self.ui and self.ui.SetWinMarks then self.ui:SetWinMarks(0, 0) end
+    if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(0, 0) end
     self.ui:OnExitClicked()
     if self.startPanel then self.startPanel:Show() end   -- 结算退出回开始界面
     self.phase = "prepare"

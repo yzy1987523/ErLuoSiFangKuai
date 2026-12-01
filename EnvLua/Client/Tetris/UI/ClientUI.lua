@@ -166,38 +166,22 @@ function ClientUI:Image(id, key)
     end)
 end
 
--- [BO3] 图片控件染色：Color=FVector，传 {1,1,1}=白。
-function ClientUI:ImageColor(id, rgb)
-    if not id or type(rgb) ~= "table" then return end
-    local ok, color = pcall(function()
-        return Game:ConstructFVectorByLuaTable({ X = rgb[1] or 0, Y = rgb[2] or 0, Z = rgb[3] or 0 })
-    end)
-    if not ok or not color then return end
-    writeWidget(id, function(target)
-        CustomUIAPI.SetImageWidgetColor(self.ps, target, color)
-    end)
+-- ===== [BO3] 整场比分 / 赛制文本 =====
+-- 方向【对方 ：我方】，左右各 3 个空格："0   ：   0" / "0   ：   1" / "1   ：   2"…
+-- 赛制固定 "BO3"（用户口径：始终显示 BO3，不随回合变化）。
+-- win_value / win_title 是 GamePanel 子控件，父容器显示会异步带出编辑器预置文本，
+-- 故缓存最后一次比分，ShowLoading 显隐清单应用后补写一次（同 _applyLangContents 做法）。
+function ClientUI:SetMatchScore(oppWins, myWins)
+    local U = Config.UI or {}
+    local opp, my = tonumber(oppWins) or 0, tonumber(myWins) or 0
+    self._matchOppWins, self._matchMyWins = opp, my
+    self:Text(U.MatchScoreLabel, tostring(opp) .. "   ：   " .. tostring(my))
+    self:Text(U.MatchRoundLabel, "BO3")
+    print("[ClientUI][BO3] 比分文本 opp=" .. tostring(opp) .. " my=" .. tostring(my) .. " 赛制=BO3")
 end
 
--- [BO3] 按双方胜局数刷新头像框上方胜利标记：未获=透明、已获=白色，按顺序点亮。
--- 颜色只有 RGB 无 alpha，故透明用 SetWidgetImageOpacity（ClientUI:Opacity）实现。
--- myWins/oppWins 0~2；标记数组 [1]/[2] 对应第1/第2胜。
-function ClientUI:SetWinMarks(myWins, oppWins)
-    local A = Config.AvatarUI or {}
-    local M = A.WinMarks or {}
-    local white = { 1, 1, 1 }
-    local function apply(list, wins)
-        for i = 1, 2 do
-            local id = (list or {})[i]
-            if id then
-                local lit = (wins or 0) >= i
-                self:ImageColor(id, white)   -- 点亮为白色；未点亮图透明，颜色不影响
-                self:Opacity(id, lit and 1.0 or 0.0)
-            end
-        end
-    end
-    apply(M.Self, myWins)
-    apply(M.Opp, oppWins)
-    print("[ClientUI][WinMark] my=" .. tostring(myWins) .. " opp=" .. tostring(oppWins) .. " (未获=透明)")
+function ClientUI:_refreshMatchScore()
+    self:SetMatchScore(self._matchOppWins or 0, self._matchMyWins or 0)
 end
 
 -- 按钮换图专用：按钮控件必须用 SetButtonNormalImage / SetButtonPressedImage；
@@ -286,6 +270,8 @@ function ClientUI:HideInitUI()
     self:Text(C.UI and C.UI.ScoreLabel, 0)
     self:Text(C.UI and C.UI.LinesLabel, 0)
     self:Text(C.UI and C.UI.LevelLabel, 0)
+    -- [BO3] 开局比分归零 + 赛制固定 BO3（编辑器预置残留文本一并覆盖）
+    self:SetMatchScore(0, 0)
     -- 注意：临时提示图不在开局隐藏——它们属于 GamePanel 的子控件，必须在 GamePanel 显示之后
     -- 再隐藏，否则 GamePanel Show(true) 时会把它们一起带出来。时机见 ShowLoading()。
 end
@@ -734,6 +720,11 @@ function ClientUI:ShowLoading(skipPanel)
     self.host:AddTimerOnce(CLICK_GUARD, function()
         apply(true)
         self:_setHudVisible(true)   -- ① 先显示 GamePanel（对局 HUD 父容器）
+        -- [BO3] 比分/赛制文本：父容器显示后强制点亮并按缓存补写，覆盖编辑器预置文本
+        local BU = Config.UI or {}
+        if BU.MatchScoreLabel then self:ShowForce(BU.MatchScoreLabel) end
+        if BU.MatchRoundLabel then self:ShowForce(BU.MatchRoundLabel) end
+        self:_refreshMatchScore()
         -- [局内技能 icon] 技能在选完时已确定，HUD 父容器显示后立刻换图：
         -- 不再依赖重力 tick 的 UpdateHUD（那条链要等 loading 隐藏 + BIGFRAME 缓冲 1.8s + 一个重力周期，
         -- 表现为「loading 隐藏后一会儿才换图」）。force=true 保证父面板带出子控件后仍能覆盖写入。
@@ -743,12 +734,13 @@ function ClientUI:ShowLoading(skipPanel)
         -- ③ GamePanel 带出的多语言图会被引擎恢复成编辑器预置的中文，必须按当前语言重刷一次
         self:_applyLangContents()
         print("[P7][Ready][ClientUI] Loading 显隐清单已应用：显示 LoadingScreen/进度条/对局HUD；隐藏 技能面板/WaitHint/临时提示图")
-        -- ④ 父容器异步带出子控件，延迟补写一次确保干净（隐藏 + 语言图重刷 + 技能 icon 都要补）
+        -- ④ 父容器异步带出子控件，延迟补写一次确保干净（隐藏 + 语言图重刷 + 技能 icon + BO3 比分都要补）
         self.host:AddTimerOnce(0.3, function()
             if self._loadingVisible then
                 self:_hideTransientHints()
                 self:_applyLangContents()
                 self:_syncSkillIcon(true)
+                self:_refreshMatchScore()
             end
         end)
         self._loadingVisible = true
