@@ -1443,7 +1443,7 @@ TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- 走与其它新面板（押注/签到/结算）相同的 PanelClientKey + ClientLoadUMGResAsync 加载路径。
 -- key 为 nil/未注册时自动回退到 SkillSelect.StartPanel/StartBtn 预置面板。
 TetrisConfig.StartScreen = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-4342-88f51b4b169b25bc429468e3b7fe97022dbab605dd31ea5fd852409c96e8be37",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6032-f764b28c3cf37d1921173d35d3f67a021b1a38d921cb7590a101c7f3db1d9107",
     -- 开始界面三语图片：控件名 → {zh, en, ar} 的 ImagePreset key。
     -- 当前只登记「开始游戏」按钮；标题图不做多语言，其余 startbtn_* 待提供 key 后填入即可生效。
     LangImages = {

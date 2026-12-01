@@ -1321,6 +1321,9 @@ function TetrisBoard:getGhostCells()
 end
 
 function TetrisBoard:getGravityInterval()
+    -- [单人 AI 对战] 真人与 AI 两块盘都由外部注入同一个难度间隔（0.8/0.5/0.3 秒每格）；
+    -- 双人/未注入时走原等级重力，保持真人对战速度不变。
+    if self.gravityIntervalOverride then return self.gravityIntervalOverride end
     local t = TetrisConfig.Timing.GravityIntervalByLevel
     return t[math.min(self.level, #t)]
 end

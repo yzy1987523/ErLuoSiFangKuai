@@ -1568,7 +1568,7 @@ TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- 走与其它新面板（押注/签到/结算）相同的 PanelClientKey + ClientLoadUMGResAsync 加载路径。
 -- key 为 nil/未注册时自动回退到 SkillSelect.StartPanel/StartBtn 预置面板。
 TetrisConfig.StartScreen = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-4342-88f51b4b169b25bc429468e3b7fe97022dbab605dd31ea5fd852409c96e8be37",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6032-f764b28c3cf37d1921173d35d3f67a021b1a38d921cb7590a101c7f3db1d9107",
     -- 开始界面三语图片：控件名 → {zh, en, ar} 的 ImagePreset key。
     -- 当前只登记「开始游戏」按钮；标题图不做多语言，其余 startbtn_* 待提供 key 后填入即可生效。
     LangImages = {
@@ -1689,10 +1689,13 @@ TetrisConfig.AI = {
     -- 字段：Enabled=是否预填；AutoClearOnStart=开局无分消除预填满行（双方一致）；
     -- Rows=数组(索引1=顶行)；ByRow=字典 {[row]=字符串}，行号 1=顶、Board.Rows=20=底。
     -- 字符串每字符一列：'.'=空，'1'~'7'=方块色，'8'=垃圾块，'9'~'12'=道具块；避免占用顶部 1~4 行（spawn 区）。
-    -- 三份当前都填入旧测试盘面作占位，直接改各自的 ByRow 即可。
+    -- 三份的 ByRow 由用户自行填写，直接改各自的 ByRow 即可。
+    -- FallInterval：单人打 AI 时【真人与 AI 双方盘】的逐格下落间隔（秒，越小越快）：简单0.8 / 普通0.3 / 困难0.1。
+    -- 双人对战没有难度选择，双方都走 Timing.GravityIntervalByLevel（原速 0.8）。
     DifficultyLevels = {
         Easy = {
             Quality = 0.55,
+            FallInterval = 0.8,
             Name = { "小白", "Beginner", "مبتدئ" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1701,6 +1704,7 @@ TetrisConfig.AI = {
         },
         Normal = {
             Quality = 0.80,
+            FallInterval = 0.3,
             Name = { "强敌", "Strong Opponent", "خصم قوي" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1709,6 +1713,7 @@ TetrisConfig.AI = {
         },
         Hard = {
             Quality = 1.00,
+            FallInterval = 0.1,
             Name = { "大师", "Master", "خبير" },
             InitialLayout = {
                 Enabled = true, AutoClearOnStart = true, Rows = nil,
@@ -1726,6 +1731,16 @@ function TetrisConfig.GetInitialLayout(key)
     local cfg = level.InitialLayout
     if type(cfg) ~= "table" or not cfg.Enabled then return nil end
     return cfg
+end
+
+-- 单人按难度 key 取 AI 对战双方的逐格下落间隔（秒）：Easy=0.8 / Normal=0.3 / Hard=0.1。
+-- 双人/未知难度返回 nil，此时双方都走 Timing.GravityIntervalByLevel（原速 0.8）。
+function TetrisConfig.GetAIFallInterval(key)
+    local levels = TetrisConfig.AI and TetrisConfig.AI.DifficultyLevels
+    local level = (key ~= nil and levels and levels[key]) or nil
+    local v = level and tonumber(level.FallInterval)
+    if v and v > 0 then return v end
+    return nil
 end
 
 -- ===================== 结算界面 =====================

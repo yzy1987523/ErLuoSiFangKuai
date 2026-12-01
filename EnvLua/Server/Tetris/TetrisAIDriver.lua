@@ -9,10 +9,11 @@ local TetrisConfig = require("EnvLua.Common.Tetris.TetrisConfig")
 local TetrisAIDriver = {}
 TetrisAIDriver.__index = TetrisAIDriver
 
--- 难度档位：按 quality 阈值划分（与 GameState 背景键 <=0.6/<=0.9 一致）
---   easy   (<=0.6)：不主动加速，按 Board 原重力间隔慢速逐格下落；技能等 5 回合
---   normal (<=0.9)：主动软降（每 interval 一格）；技能等 3 回合
---   hard   (>0.9) ：调整落点后直接硬降；满能量立即放技能
+-- 难度档位：按 quality 阈值划分（与 GameState 背景键 <=0.6/<=0.9 一致）；
+-- 现在只用于技能释放等待回合数，下落速度一律走难度配置的 FallInterval（0.8/0.3/0.1 秒每格）。
+--   easy   (<=0.6)：技能等 5 回合
+--   normal (<=0.9)：技能等 3 回合
+--   hard   (>0.9) ：满能量立即放技能
 local function tierOf(quality)
     if quality <= 0.6 then return "easy" end
     if quality <= 0.9 then return "normal" end
@@ -29,6 +30,8 @@ function TetrisAIDriver:new(host, opts)
     o.pieceQueue = opts.pieceQueue or nil
     -- [单人初始盘面] 与真人盘同一份 layout（按所选难度）；nil=双人/无配置，不预填。
     o.initialLayout = opts.initialLayout or nil
+    -- [AI 下落速度] 难度配置的逐格下落间隔（秒）；nil=回退 Board 原重力（0.8）。只影响 AI 盘。
+    o.gravityInterval = tonumber(opts.gravityInterval) or nil
     o.interval = opts.interval or 0.15        -- AI 决策/推进步长（秒）
     o.snapshotEvery = opts.snapshotEvery or 3 -- 每 N 步广播一次快照
     o.board = nil
@@ -57,6 +60,8 @@ function TetrisAIDriver:Start()
     -- [PieceQueue] 从源头注入统一序列：Board:new 内 reset 已 fillQueue+spawn 出首块（序列[1]），
     -- 不能再额外 spawn（原第 56 行已删），否则 AI 首块变序列[2]，与真人错开一位。
     self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0, self.initialLayout)
+    -- [AI 下落速度] 与真人盘注入同一份难度间隔：两块盘统一走 board:getGravityInterval()。
+    if self.gravityInterval then self.board.gravityIntervalOverride = self.gravityInterval end
     -- [单人初始盘面] 与真人盘一致：预填满行按同一开关开局无分消除（不计分/不污染 combo）。
     if self.initialLayout and self.initialLayout.AutoClearOnStart then
         local cleared = self.board:clearLines(false)
@@ -257,7 +262,7 @@ function TetrisAIDriver:_planPiece(b)
             if ok and pos then
                 print("[P3][AIDriver] 落点校准→直接定位 x=" .. tostring(plan.x) ..
                     " y=" .. tostring(plan.y) .. " rot=" .. tostring(plan.rot))
-                -- 直接定位到底：本块已就位，下一 _step 会走 lockPiece（softDrop 失败）或 hardDrop
+                -- 直接定位到底：本块已就位，下一 _step 会按 FallInterval 走 softDrop，触底失败即 lockPiece
             end
         end
     end
@@ -331,29 +336,18 @@ function TetrisAIDriver:_step()
             -- [回合] 每个新方块判定一次是否释放技能（回合累计在 _maybeCastSkill 内、有能量后才计）
             self:_maybeCastSkill(b)
         else
-            -- [难度控制] 三档下落方式：
-            --   hard   ：落点已在 _planPiece 调整到位，直接硬降落定（本步即锁）
-            --   normal ：主动软降——每步下落一格，比原重力快
-            --   easy   ：不主动加速，按 Board 原重力间隔（0.8s）逐格软降
-            if self.tier == "hard" then
-                pcall(function() b:hardDrop() end)
-            elseif self.tier == "normal" then
+            -- [AI 下落速度] 单人打 AI 时双方同速：真人与 AI 盘都注入同一 FallInterval（0.8/0.3/0.1），
+            -- 这里统一走 board:getGravityInterval()；不再用 tier 区分 hardDrop/每步软降。
+            -- tier 只用于技能释放等待回合数；真人对战没有 AI driver，速度不变。
+            local gInterval = 0.8
+            pcall(function() gInterval = b:getGravityInterval() or 0.8 end)
+            self._fallElapsed = (self._fallElapsed or 0) + self.interval
+            if self._fallElapsed >= gInterval then
+                self._fallElapsed = self._fallElapsed - gInterval
                 local dropped = false
                 pcall(function() dropped = b:softDrop() end)
                 if not dropped and not b.isGameOver then
                     pcall(function() b:lockPiece() end)
-                end
-            else
-                local gInterval = 0.8
-                pcall(function() gInterval = b:getGravityInterval() or 0.8 end)
-                self._fallElapsed = (self._fallElapsed or 0) + self.interval
-                if self._fallElapsed >= gInterval then
-                    self._fallElapsed = self._fallElapsed - gInterval
-                    local dropped = false
-                    pcall(function() dropped = b:softDrop() end)
-                    if not dropped and not b.isGameOver then
-                        pcall(function() b:lockPiece() end)
-                    end
                 end
             end
         end

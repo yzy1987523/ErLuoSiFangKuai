@@ -839,12 +839,15 @@ end
 -- 每局都新建 Driver/Board：上一局若真人先顶出，AI 未自停，旧 driver.running 仍为 true，
 -- 若只看 running 做幂等会跳过 new，导致第二局 AI 盘沿用上局残局 → 表现为「AI 盘没初始化」。
 function ClassicGameState:StartAI()
-    local okDrv, drvOrErr = pcall(function()
+    local okDrv, drvOrErr, aiFallInterval = pcall(function()
         local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
         if self._p3Driver then
             pcall(function() self._p3Driver:Stop() end)  -- 停旧定时器/推进
             self._p3Driver = nil
         end
+        -- [AI 下落速度] 单人打 AI 时双方同速：服务端 AI 盘与客户端真人盘取同一 FallInterval
+        -- （简单0.8 / 普通0.3 / 困难0.1 秒每格）；真人对战没有 AI driver，双方都保持原速。
+        local fallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval(self._aiLevelKey)) or nil
         self._p3Driver = Driver:new(self, {
             quality = self._aiQuality or 0.8,
             skillKey = self._aiSkillKey,          -- AI 用与玩家相同的技能
@@ -852,11 +855,13 @@ function ClassicGameState:StartAI()
             pieceQueue = self._pieceQueue,        -- [PieceQueue] 与真人同源序列；nil 时 AI 回退本地随机
             -- [单人初始盘面] 与真人盘同一份配置，AI 盘按所选难度预填；双人 nil 不预填。
             initialLayout = (TetrisConfig.GetInitialLayout and TetrisConfig.GetInitialLayout(self._aiLevelKey)) or nil,
+            gravityInterval = fallInterval,       -- AI 盘逐格下落间隔（秒）；nil 时回退 Board 原重力
         })
         self._p3Driver:Start()
-        return self._p3Driver
+        return self._p3Driver, fallInterval
     end)
-    print("[P5][Server/GS] StartAI = " .. tostring(okDrv) .. " " .. tostring(okDrv and "" or drvOrErr))
+    print("[P5][Server/GS] StartAI = " .. tostring(okDrv) .. " " .. tostring(okDrv and "" or drvOrErr) ..
+        " AI下落间隔=" .. tostring(okDrv and aiFallInterval or "-") .. "s")
 end
 
 -- ===== P7：盘面基底下发（按出生点计算，扁平 13 标量，避免嵌套 table 跨端风险）=====

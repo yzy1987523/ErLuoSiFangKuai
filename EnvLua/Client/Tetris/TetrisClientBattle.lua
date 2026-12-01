@@ -289,9 +289,15 @@ function TetrisClientBattle:Start()
     local layout = (Config.GetInitialLayout and Config.GetInitialLayout(self.aiLevelKey)) or nil
     self._initialLayout = layout
     local board = Board:new(self.pieceQueue, self.pieceQueueLen, layout)
+    -- [AI 下落速度] 单人打 AI 时真人盘与 AI 盘同速：把难度 FallInterval 注入 Board，
+    -- 重力调度/落地延迟统一走 board:getGravityInterval()；双人 aiLevelKey=nil → 保持原速。
+    local fallInterval = (Config.GetAIFallInterval and Config.GetAIFallInterval(self.aiLevelKey)) or nil
+    self._fallInterval = fallInterval
+    if fallInterval then board.gravityIntervalOverride = fallInterval end
     print("[PQ][Battle] 本地盘建板 len=" .. tostring(self.pieceQueueLen or 0) ..
         " 首块=" .. tostring(board.active and board.active.type) ..
-        " 预填=" .. tostring(layout ~= nil) .. " 难度=" .. tostring(self.aiLevelKey))
+        " 预填=" .. tostring(layout ~= nil) .. " 难度=" .. tostring(self.aiLevelKey) ..
+        " 下落间隔=" .. tostring(fallInterval or board:getGravityInterval()) .. "s")
     -- [落石修复] 注入精简 game 桩：Board:beginRockfallClear 需要 self.game 才走"特效+延迟清除+坍塌"正常路径；
     -- 客户端纪律不设完整 game（避免其它回调副作用），这里只暴露落石收尾必需的三个方法，
     -- 绑定到 localGame（在其构造后填充）。其余 Board 回调（PlayItemSound 等）保持 nil，pcall 下静默跳过。
