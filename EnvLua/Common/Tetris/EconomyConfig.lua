@@ -18,7 +18,7 @@ EconomyConfig.Exp = {
     PerWin      = 150,  -- 获胜额外：完赛 50 + 胜 150 = 胜利共 200
 }
 
--- 人机奖励（单人 BO3 最终结算整场 1 次；经验与豆同值；不计 PVP 统计/成就）
+-- 人机奖励（单人 BO3 最终结算整场 1 次；仅获胜才发；经验与豆同值；不计 PVP 统计/成就）
 -- 难度 key 来自 ClassicGameState._aiLevelKey，未知 key 回退 Normal。
 EconomyConfig.AIReward = {
     Easy   = { Exp = 100, Beans = 100 },

@@ -7,7 +7,7 @@
 --     > fail          > line_name_1 / line_score_1 / line_dou_1
 --     > endpanel_btn
 -- 3局2胜：回合结算 win/fail 组显示本局胜/负者（标题=获胜局数，豆数列=累计胜局）；
--- 最终结算标题=豆数，豆数列：PVP 按押注额输赢（+bet / -bet），人机按真人奖励（+aiReward / 0）。
+-- 最终结算标题=豆数，豆数列：PVP 按押注额输赢（+bet / -bet）；人机仅胜方真人得奖励（+aiReward / 0），输了两行均 0。
 -- 按钮分「开始下一局 / 返回」。
 --
 -- 权威 API（逐项核对 Core）：
@@ -79,7 +79,8 @@ end
 --   myName/oppName, myScore/oppScore = 双方名字与本局分数
 --   myWins/oppWins = 双方累计胜局数（回合结算用）
 --   bet        = 最终押注额（PVP 最终结算用，+bet / -bet）
---   aiReward   = 人机最终结算给真人的欢乐豆奖励（nil=走 PVP 押注显示）
+--   aiMode     = 是否人机最终结算（true 时豆数列只显示真人奖励，不显示押注）
+--   aiReward   = 人机获胜时的豆奖励；nil/0 = 未获得（输了显示 0）
 -- win 组显示胜者、fail 组显示负者。
 function JiesuanPanelClient:RefreshContent()
     if not self.canvas then return end
@@ -98,6 +99,7 @@ function JiesuanPanelClient:RefreshContent()
     local winWins  = winnerIsMe and r.myWins  or r.oppWins
     local loseWins = winnerIsMe and r.oppWins or r.myWins
     local bet = tonumber(r.bet) or 0
+    local aiMode = (r.aiMode == true)
     local aiReward = tonumber(r.aiReward) or 0
 
     -- 列标题：玩家 / 积分 / (获胜局数 | 豆数)
@@ -120,10 +122,11 @@ function JiesuanPanelClient:RefreshContent()
     end
     local winDou, loseDou
     if final then
-        if aiReward > 0 then
-            -- 人机：只有真人加豆，AI 不参与豆数结算；奖励真假人所在行，不随胜负翻转
-            winDou  = winnerIsMe and ("+" .. tostring(aiReward)) or "0"
-            loseDou = winnerIsMe and "0" or ("+" .. tostring(aiReward))
+        if aiMode then
+            -- 人机：只有获胜才加豆；奖励真假人所在行，AI 行恒 0。输了 myDou=0，不出现 +0/-0。
+            local myDou = aiReward > 0 and ("+" .. tostring(aiReward)) or "0"
+            winDou  = winnerIsMe and myDou or "0"
+            loseDou = winnerIsMe and "0" or myDou
         else
             winDou, loseDou = "+" .. tostring(bet), "-" .. tostring(bet)
         end
@@ -137,7 +140,7 @@ function JiesuanPanelClient:RefreshContent()
     setBtnText(self.widgets.endpanel_btn, tr(final and S.BtnBack or S.BtnNext, lang))
 
     print("[Jiesuan][DIAG] 刷新 final=" .. tostring(final) .. " winnerIsMe=" .. tostring(winnerIsMe) ..
-          " bet=" .. tostring(bet) .. " aiReward=" .. tostring(aiReward) ..
+          " bet=" .. tostring(bet) .. " aiMode=" .. tostring(aiMode) .. " aiReward=" .. tostring(aiReward) ..
           " win=" .. tostring(winName) .. "/" .. tostring(winScore) .. "/" .. tostring(winDou) ..
           " fail=" .. tostring(loseName) .. "/" .. tostring(loseScore) .. "/" .. tostring(loseDou) ..
           " btn=" .. tostring(final and S.BtnBack or S.BtnNext))

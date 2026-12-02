@@ -1423,11 +1423,12 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
             print("[Eco][Settle] 本场已结算，跳过重复派彩 settleId=" .. tostring(settleId))
         end
     elseif playerCount < 2 and EconomyServer then
-        -- 人机：整场最终结算 1 次经验+豆（按所选难度 100/150/200）；仍不计 PVP 统计/成就/胜场榜。
+        -- 人机：整场最终结算 1 次；仅获胜才发经验+豆（按所选难度 100/150/200），失败不发；
+        -- 仍不计 PVP 统计/成就/胜场榜。finalWin 已被单人权威顶出标记改判过。
         local econPs = psByKeyInArray(players, playerKey) or players:Get(0)
         if econPs then
             local diff = self._aiLevelKey or self._bgImageKey
-            pcall(EconomyServer.OnAIModeReward, self, econPs, playerKey, diff)
+            pcall(EconomyServer.OnAIModeReward, self, econPs, playerKey, diff, finalWin)
         else
             print("[Eco][WARN] 人机奖励找不到玩家 key=" .. tostring(playerKey))
         end

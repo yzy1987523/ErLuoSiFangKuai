@@ -388,8 +388,8 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **待实跑**：日志 `[PQ][Battle] ... 真人下落间隔=0.8/0.3/0.1s` 与 `[P5][Server/GS] StartAI ... AI下落间隔=0.8/0.22/0.05s`；单人三档肉眼真人盘依次变快、AI 盘比真人更快（Hard 明显约 2 倍）；双人两盘保持原速且无 AI 日志。若 AI 仍慢，先看这两条日志与 `P5_RequestAI ... 难度=` 是否为期望档位。
 
 ## 经验与欢乐豆奖励口径调整（2026-12-01，已改代码待实跑）
-- **用户确认口径**：人机（单人打 AI）整场最终结算 1 次给真人加经验和豆，按难度 Easy/Normal/Hard = 100/150/200，**两项同值、胜负都发**；PVP 胜利总经验改为 200（完赛 50 + 胜利 150，输仍 50）；人机**只加经验/豆**，仍不计 PvPTotal/PvPWin/WonBeans/成就/胜场榜。旧口径（2026-11-29「人机不加经验不发豆」）作废，以本条为准。
-- **改动**：`Common/Tetris/EconomyConfig.lua` → `Exp.PerWin=150` + 新增 `AIReward` 三档；`Server/Economy/EconomyServer.lua` → 新增 `OnAIModeReward(gs,ps,key,difficultyKey)`（写档/升级检测/快照广播，未知难度回退 Normal，不跑成就检测）；`Server/Actor/ClassicGameState.lua` 的 `P5_ReportResult` 人机分支调用该函数，难度取 `_aiLevelKey`（回退 `_bgImageKey`）。
+- **用户确认口径（2026-12-01 当日纠正，以本条为准）**：人机（单人打 AI）整场最终结算 1 次给真人加经验和豆，按难度 Easy/Normal/Hard = 100/150/200，**两项同值、仅获胜才发，输了经验和豆都不发**；PVP 胜利总经验改为 200（完赛 50 + 胜利 150，输仍 50）；人机**只加经验/豆**，仍不计 PvPTotal/PvPWin/WonBeans/成就/胜场榜。更早的口径（2026-11-29「人机不加经验不发豆」、以及本日最初的「胜负都发」）均已作废。
+- **改动**：`Common/Tetris/EconomyConfig.lua` → `Exp.PerWin=150` + 新增 `AIReward` 三档；`Server/Economy/EconomyServer.lua` → 新增 `OnAIModeReward(gs,ps,key,difficultyKey,win)`（仅 win=true 写档/升级检测/快照广播，未知难度回退 Normal，不跑成就检测）；`Server/Actor/ClassicGameState.lua` 的 `P5_ReportResult` 人机分支传权威 `finalWin` 调用该函数，难度取 `_aiLevelKey`（回退 `_bgImageKey`）。
 - **顺带修复**：`P5_ReportResult` 原调用 `findPlayerStateByKey`（local 定义在其后，Lua 词法下解析为全局 nil，PVP 结算会中断），改为在同文件结算路径前新增的局部 `psByKeyInArray(players,key)`，人机分支共用。
 - **待实跑**：单人三档各打完整 BO3，看 `[Eco][AI] ... +exp=.. +beans=..` 与成长/豆数 UI 刷新；双人胜利看 `[Eco][Settle] exp` 增量为 200、失败为 50；检查 `[Eco][WARN] ... 找不到玩家` 不出现。本机无 Lua 解释器，仅做 Lua 块配对静态检查（与 HEAD 基线 delta=0），未真机验证。
 
@@ -400,6 +400,6 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 
 ### 人机最终结算面板豆数显示修复（2026-12-01，已改代码待实跑）
 - **现象/根因**：人机最终结算显示 `+0/-0`，但存档豆数确实增加。`JiesuanPanelClient` 最终结算只按 `bet` 显示 `+bet/-bet`；人机没有押注，`bet=0`，与服务端 `OnAIModeReward` 实际发的奖励无关。
-- **修法**：`TetrisClient:_endBattle` 在 `final and not IsVersusMode()` 时按 `EconomyConfig.AIReward[self.aiLevelKey]`（缺失则按 `aiQuality` 回退 Easy/Normal/Hard）算出展示用 `aiReward`，传给结算面板；`JiesuanPanelClient:RefreshContent` 的 `aiReward>0` 分支把 `+<奖励>` 放在**真人所在行**（`winnerIsMe` 决定是 win 还是 fail 组，人机胜负都发奖），AI 行显示 `0`；`aiReward` 为空时保持 PVP 的 `+bet/-bet` 不变。纯展示，真实加豆仍由服务端权威写档。
-- **待实跑**：单人三档打完整 BO3，看 `[BO3][Client] ... aiReward=100/150/200` 与 `[Jiesuan][DIAG] ... bet=0 aiReward=.. win/fail=...`；无论玩家胜负，真人那行应显示 `+100/150/200`、AI 行 `0`；PVP 最终结算仍显示 `+bet/-bet`。本机无 Lua 解释器，仅静态检查，未真机验证。
+- **修法（含同日口径纠正）**：`TetrisClient:_endBattle` 在 `final and not IsVersusMode()` 时置 `aiMode=true`，**仅 `winnerIsMe` 为真**才按 `EconomyConfig.AIReward[self.aiLevelKey]`（缺失则按 `aiQuality` 回退 Easy/Normal/Hard）算出展示用 `aiReward`；`JiesuanPanelClient:RefreshContent` 用 `aiMode` 分支，`aiReward>0` 时把 `+<奖励>` 放在真人所在行（`winnerIsMe` 决定 win/fail 组），输了则真人行 `0`、AI 行恒 `0`（不再出现 `+0/-0`）；非 `aiMode` 保持 PVP 的 `+bet/-bet`。纯展示，真实加豆仍由服务端 `OnAIModeReward(...,win)` 权威判定。
+- **待实跑**：单人三档打完整 BO3，赢时看 `[BO3][Client] ... aiMode=true aiReward=100/150/200`、真人行 `+100/150/200`、AI 行 `0`；输时看 `aiReward=nil`、两行均 `0`，且存档经验/豆不增加；PVP 最终结算仍显示 `+bet/-bet`。本机无 Lua 解释器，仅静态检查，未真机验证。
 

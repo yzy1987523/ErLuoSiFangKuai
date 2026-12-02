@@ -425,8 +425,14 @@ function EconomyServer.OnValidPVPSettle(gs, ps, key, params)
 end
 
 -- ===== 人机最终结算奖励（单人 BO3 整场 1 次；只加经验/豆，不计 PVP 统计/成就/胜场榜）=====
--- difficultyKey: "Easy"/"Normal"/"Hard"；未知或缺失回退 Normal。胜负都发（整场最终结算一次）。
-function EconomyServer.OnAIModeReward(gs, ps, key, difficultyKey)
+-- difficultyKey: "Easy"/"Normal"/"Hard"；未知或缺失回退 Normal。
+-- 【口径 2026-12-01 用户纠正】只有玩家获胜才发；失败整场不发经验/豆。
+function EconomyServer.OnAIModeReward(gs, ps, key, difficultyKey, win)
+    if win ~= true then
+        print("[Eco][AI] key=" .. tostring(key) .. " diff=" .. tostring(difficultyKey) ..
+              " win=false，不发经验/豆")
+        return
+    end
     if type(CustomSaveAPI) ~= "table" then return end
     local cfg = EconomyConfig.AIReward or {}
     local reward = cfg[difficultyKey] or cfg.Normal
