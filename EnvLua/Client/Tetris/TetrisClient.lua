@@ -29,6 +29,10 @@ local ClientRenderer = require("EnvLua.Client.Tetris.Renderer.ClientRenderer")
 
 print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
+-- [临时测试] 单人点「开始」后显示押注界面；点确认只回到原单人流程，不上报服务端/不改存档。
+-- 测试完把本开关改回 false（或删除临时分支）即可恢复正式流程。
+local TEMP_SINGLE_BET_PANEL_TEST = false
+
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
 -- 模块单例：客户端 GameState 收到服务端广播（双方就绪 AllReady）后据此回调当前实例
@@ -927,7 +931,27 @@ function TetrisClient:_registerFlowButtons()
 end
 
 -- ===== 流程状态转换 =====
+-- 单人「点开始」后的原流程（AI 难度 → 技能选择）；临时押注测试确认后回调这里继续。
+local function showSingleStartFlow(self)
+    if Config.AI and Config.AI.Enabled then
+        if self.aiPanel and self.aiPanel:HasDynamicPanel() then
+            print("[DIAG][Flow] → 显示动态 AI 面板")
+            self.ui:_goto("difficulty", function() self.aiPanel:Show() end)
+        else
+            print("[DIAG][Flow] → 显示旧预置 AI 面板")
+            self.ui:ShowAIDifficulty()
+        end
+    elseif self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
+        local picked = self.skillSelectPanel:DrawSkills()
+        if self.ui then self.ui.selectedSkills = picked end
+        self.skillSelectPanel:Show()
+    else
+        self.ui:ShowSkillSelect()
+    end
+end
+
 function TetrisClient:_onStartGame()
+    self._tempSingleBetTest = nil   -- [临时测试] 切模式时不把上局的测试态带进 PVP
     -- [BO3] 新的一场：清零临时胜局计数（回合结算不清零，只有回开始界面/点开始才清零）
     self.myWins, self.oppWins = 0, 0
     if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(0, 0) end
@@ -954,27 +978,33 @@ function TetrisClient:_onStartGame()
         else
             self.ui:ShowSkillSelect()
         end
-    elseif Config.AI and Config.AI.Enabled then
-        if self.aiPanel and self.aiPanel:HasDynamicPanel() then
-            print("[DIAG][Flow] → 显示动态 AI 面板")
-            self.ui:_goto("difficulty", function() self.aiPanel:Show() end)
-        else
-            print("[DIAG][Flow] → 显示旧预置 AI 面板")
-            self.ui:ShowAIDifficulty()
-        end
-    elseif self.skillSelectPanel and self.skillSelectPanel:HasDynamicPanel() then
-        -- 动态面板：抽 2 个技能并同步给 ClientUI，选中回调仍走 _onSkillSlot → ui:OnSkillChosen
-        local picked = self.skillSelectPanel:DrawSkills()
-        if self.ui then self.ui.selectedSkills = picked end
-        self.skillSelectPanel:Show()
+    elseif TEMP_SINGLE_BET_PANEL_TEST and self.yazhuPanel and self.yazhuPanel:HasDynamicPanel() then
+        -- [临时测试] 单人先看押注界面；yes 由 _onBetConfirm 的临时分支接回 showSingleStartFlow。
+        print("[DIAG][Flow] → [临时测试] 单人显示押注界面")
+        self._tempSingleBetTest = true
+        if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        self.yazhuPanel:Show()
     else
-        self.ui:ShowSkillSelect()
+        -- 正式流程：单人 AI 难度 → 技能选择
+        showSingleStartFlow(self)
     end
 end
 
 -- ===== [Yazhu] 真人对战押注流程 =====
 -- 点 yes：面板已显示 mask「等待对方押注」，此处上报服务端仲裁；1.5s 重发兜底防广播漏收。
 function TetrisClient:_onBetConfirm(amount)
+    if self._tempSingleBetTest then
+        -- [临时测试] 单人押注界面只做显示/交互测试：不上报服务端、不写押注额，直接回原单人流程。
+        self._tempSingleBetTest = nil
+        print("[Yazhu][Client][临时] 单人押注确认 amount=" .. tostring(amount) ..
+              "（不上报，继续 AI 难度流程）")
+        if self.yazhuPanel then
+            self.yazhuPanel:Hide()
+            if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        end
+        showSingleStartFlow(self)
+        return
+    end
     self.betAmount = tonumber(amount) or 0
     self.phase = "bet"
     print("[Yazhu][Client] 确认押注 amount=" .. tostring(self.betAmount) .. " gen=" .. tostring(self._betGen))
