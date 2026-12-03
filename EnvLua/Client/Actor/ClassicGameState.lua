@@ -259,7 +259,13 @@ end
 function ClassicGameState:P7_ClearFx(fromKey, seat, rows, blastRows, blastCols)
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
     if okBT and Battle.Current and Battle.Current.OnClearFx then
-        pcall(Battle.Current.OnClearFx, Battle.Current, fromKey, seat, rows, blastRows, blastCols)
+        local ok, err = pcall(Battle.Current.OnClearFx, Battle.Current, fromKey, seat, rows, blastRows, blastCols)
+        if not ok then
+            print("[Fx][Client/GS][ERR] P7_ClearFx 转发失败: " .. tostring(err))
+        end
+    else
+        print("[Fx][Client/GS][WARN] P7_ClearFx 丢弃：Battle 未就绪 ok=" .. tostring(okBT)
+            .. " current=" .. tostring(not not (okBT and Battle.Current)))
     end
 end
 

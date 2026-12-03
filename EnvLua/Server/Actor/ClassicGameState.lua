@@ -329,9 +329,12 @@ function ClassicGameState:BroadcastClearFx(fromKey, seat, rows, blastRows, blast
             end
         end
     end
-    pcall(function()
+    local okSend, errSend = pcall(function()
         self:CallClientFunctionMulticast("P7_ClearFx", fromKey or 0, seat, rows, blastRows, flatCols)
     end)
+    if not okSend then
+        print("[Fx][Server/GS][ERR] 广播 P7_ClearFx 失败: " .. tostring(errSend))
+    end
     print("[Fx][Server/GS] 广播 P7_ClearFx fromKey=" .. tostring(fromKey) ..
         " seat=" .. tostring(seat) ..
         " rows=" .. tostring(rows and #rows or 0) ..

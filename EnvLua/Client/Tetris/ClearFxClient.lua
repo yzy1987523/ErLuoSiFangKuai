@@ -118,26 +118,39 @@ local function spawnFx(host, key, locM, rot, scale, dur, tag)
             .. "] tag=" .. tostring(tag) .. " → 本条特效跳过（WOW Editor 注册 ActorPreset + update preset）")
         return
     end
-    -- CreateActor 只传位置（米）；rot/scale 生成后显式设（项目实测直传 transform 不生效）
+    -- [修复] CreateActor 的 Location 单位=米（与 GarbageFxClient/ScorePopupClient 一致）。
+    -- 旧版误传 cmLoc(×100)，Actor 先生成在 100 倍远处，AutoActivate 粒子在错误位置起播，
+    -- 之后才靠 K2_SetActorLocation(cm) 挪回——起播与补救的窗口正是偶现看不见的来源。
     local okA, actor = pcall(function()
-        return CreativeGameAPI.CreateActor(ref, cmLoc(locM), nil, nil, nil)
+        return CreativeGameAPI.CreateActor(ref, Game:ConstructFVectorByLuaTable(locM), nil, nil, nil)
     end)
     if not okA or not actor then
-        if not ClearFxClient._spawnWarned then
-            ClearFxClient._spawnWarned = true
-            print("[ClearFxClient][WARN] CreateActor 失败 tag=" .. tostring(tag) .. " err=" .. tostring(actor))
-        end
+        -- 每次都打：warn-once 会吞掉后续失败，让"整局没特效"看起来像正常。
+        print("[ClearFxClient][WARN] CreateActor 失败 tag=" .. tostring(tag) .. " err=" .. tostring(actor))
         return
     end
     local okPos = setActorPos(actor, locM)
     if rot then
         local r = rotEuler(rot.X, rot.Y, rot.Z)
-        if r then pcall(function() actor:K2_SetActorRotation(r, false) end) end
+        if r then
+            local okRot = pcall(function() actor:K2_SetActorRotation(r, false) end)
+            if not okRot and not ClearFxClient._rotWarned then
+                ClearFxClient._rotWarned = true
+                print("[ClearFxClient][WARN] K2_SetActorRotation 失败 tag=" .. tostring(tag))
+            end
+        elseif not ClearFxClient._rotWarned then
+            ClearFxClient._rotWarned = true
+            print("[ClearFxClient][WARN] rotEuler 失败 tag=" .. tostring(tag))
+        end
     end
     if scale then
-        pcall(function() actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({
+        local okScale = pcall(function() actor:SetActorScale3D(Game:ConstructFVectorByLuaTable({
             X = scale.X or 1, Y = scale.Y or 1, Z = scale.Z or 1,
         })) end)
+        if not okScale and not ClearFxClient._scaleWarned then
+            ClearFxClient._scaleWarned = true
+            print("[ClearFxClient][WARN] SetActorScale3D 失败 tag=" .. tostring(tag))
+        end
     end
     local destroyed = false
     host:AddTimerOnce(math.max(dur or 1.0, 0.1), function()

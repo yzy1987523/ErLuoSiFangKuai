@@ -151,7 +151,15 @@ function TetrisClientBattle:_fxRendererForEvent(fromKey, seat)
     local fxSeat = tonumber(seat)
     if fxSeat == self._fxSeatMine then return self.localRenderer end
     if fxSeat == self._fxSeatOther then return self.oppRenderer end
-    return nil
+    -- [修复] selfKey=0 的单人兜底：BoardTransform 晚到/5s 占位基底时 _fxSeat* 为 nil，
+    -- 返回 nil 会让整局 AI 盘消行特效静默丢弃。远端表现事件默认属于对方/AI 盘
+    -- （自己盘已由本地 onClearFx 当帧播），回退 oppRenderer 保证不丢。
+    if not self._fxSeatFallbackWarned then
+        self._fxSeatFallbackWarned = true
+        print("[Fx][Client][WARN] seat 缓存未就绪，远端特效回退 oppRenderer from=" ..
+            tostring(from) .. " seat=" .. tostring(seat))
+    end
+    return self.oppRenderer
 end
 
 -- [特效客户端化 2026-11-20] 服务端权威消行后经 P7_ClearFx 广播到此：本地播粒子。
@@ -166,22 +174,22 @@ function TetrisClientBattle:OnClearFx(fromKey, seat, rows, blastRows, blastCols)
     end
     local rend = self:_fxRendererForEvent(from, seat)
     if not rend then
-        if not self._clearFxSeatWarned then
-            self._clearFxSeatWarned = true
-            print("[Fx][Client][WARN] P7_ClearFx 未定位 renderer from=" .. tostring(from) ..
-                " seat=" .. tostring(seat) .. " mine=" .. tostring(self._fxSeatMine)
-                .. " other=" .. tostring(self._fxSeatOther))
-        end
+        -- 每次都打：warn-once 会把"整局丢特效"藏起来。
+        print("[Fx][Client][WARN] P7_ClearFx 未定位 renderer from=" .. tostring(from) ..
+            " seat=" .. tostring(seat) .. " mine=" .. tostring(self._fxSeatMine)
+            .. " other=" .. tostring(self._fxSeatOther) .. " selfKey=" .. tostring(self.selfKey))
         return
     end
-    pcall(function() ClearFxClient.PlayRow(rend, rows, blastRows, self.host) end)
+    local okRow, errRow = pcall(function() ClearFxClient.PlayRow(rend, rows, blastRows, self.host) end)
+    if not okRow then print("[Fx][Client][ERR] PlayRow 异常: " .. tostring(errRow)) end
     -- blastCols（扁平列号）→ PlayColumn 期望的 { {col,bottom,top}, ... }；bottom 由 renderer 按 ROWS 推。
     if type(blastCols) == "table" and #blastCols > 0 then
         local blastFx = {}
         for _, col in ipairs(blastCols) do
             blastFx[#blastFx + 1] = { col = col, bottom = (Config.Board or {}).Rows or 20 }
         end
-        pcall(function() ClearFxClient.PlayColumn(rend, blastFx, self.host) end)
+        local okCol, errCol = pcall(function() ClearFxClient.PlayColumn(rend, blastFx, self.host) end)
+        if not okCol then print("[Fx][Client][ERR] PlayColumn 异常: " .. tostring(errCol)) end
     end
 end
 
@@ -369,9 +377,15 @@ function TetrisClientBattle:Start()
                 print("[ClearFxClient][WARN] onClearFx 无 localRenderer，跳过")
                 return
             end
-            pcall(function() ClearFxClient.PlayRow(self.localRenderer, rows, blastRows, self.host) end)
+            local okRow, errRow = pcall(function()
+                ClearFxClient.PlayRow(self.localRenderer, rows, blastRows, self.host)
+            end)
+            if not okRow then print("[ClearFxClient][ERR] PlayRow 异常: " .. tostring(errRow)) end
             if type(blastFx) == "table" and #blastFx > 0 then
-                pcall(function() ClearFxClient.PlayColumn(self.localRenderer, blastFx, self.host) end)
+                local okCol, errCol = pcall(function()
+                    ClearFxClient.PlayColumn(self.localRenderer, blastFx, self.host)
+                end)
+                if not okCol then print("[ClearFxClient][ERR] PlayColumn 异常: " .. tostring(errCol)) end
             end
         end,
         -- [飘字客户端化 2026-11-29] 我方消行当帧本地弹 +XX / 连击评价（renderer=我方盘）
@@ -652,9 +666,39 @@ function TetrisClientBattle:OnBoardTransform(seats)
         end
     end
     if not mine or not other or not mine.origin or not mine.right or not other.origin or not other.right then return end
+    -- [修复] 权威 playerKey 校正坐标判据：服务端 seats[].playerKey 可信；
+    -- 单人传送过渡期坐标判据偶发把玩家↔盘面判反（服务端 BroadcastBoardTransform 注释已记录），
+    -- 判反会让 localRenderer.rightM 取到相反盘 → boardYaw 差 180°，
+    -- 叠加普通行 SideOffsetM=6 + Scale=7.2³ 后整条出画。
+    local curKey = tonumber(self.selfKey) or 0
+    if curKey ~= 0 then
+        for i, s in ipairs(seats) do
+            if type(s) == "table" and tonumber(s.playerKey) == curKey then
+                if i ~= mineIdx then
+                    print("[P7][Battle][Seat] 坐标判据与权威 key 冲突，改用 playerKey 匹配 seat"
+                        .. tostring(mineIdx - 1) .. " → " .. tostring(i - 1))
+                    mineIdx, otherIdx = i, (i == 1) and 2 or 1
+                    mine, other = seats[mineIdx], seats[otherIdx]
+                end
+                break
+            end
+        end
+    end
     -- [特效客户端化] 记录几何 seat(0/1，=索引-1) 到我方/对手的映射，供 clearFx 事件选 renderer
     self._fxSeatMine = (mineIdx or 1) - 1
     self._fxSeatOther = (otherIdx or 2) - 1
+    -- [修复] 单人 selfKey 回填：selfKey=0 会让 _fxRendererForEvent 退化到 seat 缓存分支，
+    -- BoardTransform 晚到时整局丢 AI 盘消行特效；用服务端权威 playerKey 补齐。
+    if (tonumber(self.selfKey) or 0) == 0 then
+        local mineKey = tonumber(mine.playerKey) or 0
+        if mineKey ~= 0 then
+            self.selfKey = mineKey
+            if self.host and (tonumber(self.host.selfKey) or 0) == 0 then
+                self.host.selfKey = mineKey
+            end
+            print("[P7][Battle][Seat] selfKey 回填(单人) = " .. tostring(mineKey))
+        end
+    end
     self._boardSeats = seats
     self._boardReady = true
     -- [权威人数] 两个 seat 中 playerKey 非 0 的个数 = 服务端权威真人数（单人另一 seat 为 0）
@@ -735,6 +779,9 @@ function TetrisClientBattle:_tryBeginFall()
             if not b or b:isOver() then return end
             local n = b:clearLines(false)
             if n and n > 0 then
+                -- [修复] 开局无分消行不播特效，主动消费掉行号标记，
+                -- 避免残留到下一次真实消行被 _startClearSequence 误用。
+                b:consumeClearedRows()
                 pcall(function() selfRef.localRenderer:Update(selfRef.localGame:BuildRenderState()) end)
                 print("[Init] 开局预填消行 " .. tostring(n) .. " 行（不计分）")
             end
