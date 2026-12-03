@@ -89,6 +89,17 @@ function ClassicGameState:P5_VersusEvent(kind, n, fromKey, payload)
     end
 end
 
+-- ===== [Yazhu] 任一方押注到达的服务端进度广播（两端都收，TetrisClient 过滤自己）=====
+function ClassicGameState:P7_BetProgress(gen, playerKey, amount)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    if not Client.Current or not Client.Current.OnOpponentBet then
+        Client.PendingBetProgress = { gen, playerKey, amount }
+        return
+    end
+    pcall(Client.Current.OnOpponentBet, Client.Current, gen, playerKey, amount)
+end
+
 -- ===== [Yazhu] 服务端仲裁双方押注齐后下发，两端显示「成功押注XXX」再进技能选择 =====
 function ClassicGameState:P7_BetDone(gen, finalBet)
     print("[Yazhu][Client/GS] BetDone 收到 gen=" .. tostring(gen) .. " 最终押注=" .. tostring(finalBet))

@@ -1,9 +1,11 @@
 -- YazhuPanelClient：客户端动态押注界面（ClientLoadUMGResAsync 加载 UMG Preset）
 -- 结构（控件名来自结构图）：
 --   helppanel > background / help_mid(help_btn_close, 版本号)   ← 同一 canvas 里的帮助页，需隐藏
---   yazhupanel > bg / dou_back(dou_value, dou) / group_0..3 / title / yes / tip / mask(mask_tip)
+--   yazhupanel > bg / dou_back(dou_value, dou, dou_title) / group_0..3 / title / yes /
+--                df_dou_title / df_dou_value / tip_0 / tip_1 / mask(mask_tip)
 -- 流程：真人对战点开始 → 本面板（跳过 AI 难度）→ 默认高亮 100（余额不足则 0）→ 选 0/100/200/500
 --   → yes 确认（显示 mask「等待对方押注」+ 上报服务端）→ 双端押注齐 → 「成功押注XXX」1s → 技能选择。
+-- tip_0/tip_1 随选中额显示「赢 +X」/「输 -X」；df_dou_value 由服务端押注进度广播驱动。
 --
 -- 权威 API（逐项核对 Core）：
 --   Core/SubManager/WoWUIMgr.lua:12-17  ClientLoadUMGResAsync(AssetRef, function(Widget)) @ClientOnly
@@ -24,7 +26,11 @@ local CONTAINERS = { "yazhupanel", "dou_back", "group_0", "group_1", "group_2", 
 local GROUPS = 4
 local MASK = "mask"
 local MASK_TIP = "mask_tip"
-local TIP = "tip"
+local DOU_TITLE = "dou_title"
+local OPP_TITLE = "df_dou_title"
+local OPP_VALUE = "df_dou_value"
+local TIP_WIN = "tip_0"
+local TIP_LOSE = "tip_1"
 local YES = "yes"
 
 function YazhuPanelClient:HasDynamicPanel()
@@ -48,7 +54,8 @@ function YazhuPanelClient:new(host, deps)
     o.selectedAmount = 0
     o.confirmed = false
     o._maskState = "none"   -- none / waiting / success
-    o._tipVisible = false   -- tip 是否已显示（点 select 时置 true，_showAll 据此恢复）
+    o._tipsVisible = false  -- tip_0/tip_1 是否已显示（点 select 时置 true，_showAll 据此恢复）
+    o._oppBetAmount = nil   -- 对方押注额；nil = 对方尚未押注，df_dou_value 显示「对方正在押注」
     return o
 end
 
@@ -64,6 +71,11 @@ end
 local function setVisible(w, visible)
     if not w then return end
     pcall(function() w:SetVisible(visible) end)
+end
+
+local function setInteract(w, enabled)
+    if not w then return end
+    pcall(function() w:SetInteraction(enabled and true or false) end)
 end
 
 local function setText(w, s)
@@ -123,7 +135,9 @@ function YazhuPanelClient:RefreshLang()
     local lang = self:_lang()
     local map = (Config.Yazhu or {}).LangImages or {}
     for nm, keys in pairs(map) do
-        if nm ~= "title" then   -- title 是文本控件，不走图片 API
+        -- 文本控件不走图片 API
+        if nm ~= "title" and nm ~= DOU_TITLE and nm ~= OPP_TITLE and nm ~= OPP_VALUE
+                and nm ~= TIP_WIN and nm ~= TIP_LOSE then
             local key = type(keys) == "table" and keys[lang] or nil
             if key then
                 local w = self.widgets[nm] or self:_widget(nm)
@@ -137,26 +151,35 @@ function YazhuPanelClient:RefreshLang()
             end
         end
     end
-    -- title 是文本组件（非图片），yes 是按钮文本：三语直接写
+    -- 文本组件（非图片）：title / dou_title / df_dou_title / df_dou_value / tip_0 / tip_1
     local C = Config.Yazhu or {}
-    local lang = self:_lang()
     local titleArr = C.TitleTexts or {}
     setText(self.widgets.title or self:_widget("title"), titleArr[lang] or titleArr[2] or "押注")
     local confirmArr = C.ConfirmTexts or {}
     setBtnText(self.widgets[YES] or self:_widget(YES), confirmArr[lang] or confirmArr[2] or "确认")
+    local douArr = C.DouTitleTexts or {}
+    setText(self.widgets[DOU_TITLE] or self:_widget(DOU_TITLE), douArr[lang] or douArr[2] or "余额")
+    local oppArr = C.OppTitleTexts or {}
+    setText(self.widgets[OPP_TITLE] or self:_widget(OPP_TITLE), oppArr[lang] or oppArr[2] or "对方押注")
+    self:_applyOppBetText()
     if self._maskState ~= "none" then self:_applyMaskText() end
-    if self._tipVisible then self:_applyTipText() end
+    if self._tipsVisible then self:_applyTipText() end
 end
 
--- 写余额 + 4 组金额 + 选中标记
+-- 写余额 + 4 组金额 + 选中标记；余额不足的选项禁用，点击无效
 function YazhuPanelClient:RefreshContent()
     if not self.canvas then return end
-    setText(self.widgets.dou_value, self:_beans())
+    local beans = self:_beans()
+    setText(self.widgets.dou_value, beans)
+    local opts = self:_options()
     for i = 0, GROUPS - 1 do
         -- value_X 金额由编辑器预置，代码不写
+        local amount = tonumber(opts[i + 1]) or 0
+        setInteract(self.widgets["select_" .. i] or self:_widget("select_" .. i), amount <= beans)
         setVisible(self.widgets["select_bz_" .. i], self.selectedIndex == i)
     end
-    if self._tipVisible then self:_applyTipText() end
+    self:_applyOppBetText()
+    if self._tipsVisible then self:_applyTipText() end
 end
 
 function YazhuPanelClient:SetBeans(n)
@@ -175,7 +198,7 @@ function YazhuPanelClient:ApplyDefault()
         if v == want then idx = i - 1 break end
     end
     self:SetSelected(idx)
-    self:ShowTip()   -- 默认选中也要显示「你押注了XX」
+    self:ShowTip()   -- 默认选中也要显示「赢 +X」/「输 -X」
     print("[YazhuPanel][DIAG] 默认选中 index=" .. tostring(idx) .. " amount=" .. tostring(opts[idx + 1]) ..
           " beans=" .. tostring(beans))
 end
@@ -183,9 +206,17 @@ end
 function YazhuPanelClient:SetSelected(index)
     index = tonumber(index) or 0
     if index < 0 or index >= GROUPS then index = 0 end
+    local amount = tonumber(self:_options()[index + 1]) or 0
+    local beans = self:_beans()
+    if amount > beans then
+        print("[YazhuPanel][DIAG] 余额不足，忽略选择 index=" .. tostring(index) ..
+              " amount=" .. tostring(amount) .. " beans=" .. tostring(beans))
+        return false
+    end
     self.selectedIndex = index
-    self.selectedAmount = tonumber(self:_options()[index + 1]) or 0
+    self.selectedAmount = amount
     self:RefreshContent()
+    return true
 end
 
 function YazhuPanelClient:SelectedAmount()
@@ -216,30 +247,59 @@ function YazhuPanelClient:_applyMaskText()
           " lang=" .. tostring(lang) .. " amount=" .. tostring(self.selectedAmount))
 end
 
--- tip 控件：点 yes 后显示「你押注了XX」（本机押注额，三语）
-function YazhuPanelClient:_applyTipText()
-    local w = self.widgets[TIP] or self:_widget(TIP)
+-- df_dou_value：对方未押注显示「对方正在押注」，已押注显示对方金额
+function YazhuPanelClient:_applyOppBetText()
+    local w = self.widgets[OPP_VALUE] or self:_widget(OPP_VALUE)
     if not w then
-        print("[YazhuPanel][DIAG] tip 控件未找到")
+        print("[YazhuPanel][DIAG] df_dou_value 控件未找到")
         return
     end
-    local arr = (Config.Yazhu or {}).TipTexts or {}
+    if self._oppBetAmount == nil then
+        local arr = (Config.Yazhu or {}).OppWaitingTexts or {}
+        local lang = self:_lang()
+        setText(w, arr[lang] or arr[2] or "对方正在押注")
+    else
+        setText(w, tostring(self._oppBetAmount))
+    end
+end
+
+-- 服务端押注进度广播：仅本机不是上报方时更新（过滤在 TetrisClient 做）
+function YazhuPanelClient:SetOpponentBet(amount)
+    local n = tonumber(amount)
+    if n == nil then return end
+    if n < 0 then n = 0 end
+    self._oppBetAmount = n
+    self:_applyOppBetText()
+    print("[YazhuPanel][DIAG] 对方押注已更新 amount=" .. tostring(n))
+end
+
+-- tip_0/tip_1：随选中额显示「赢 +X」/「输 -X」（本机押注额，三语）
+function YazhuPanelClient:_applyTipText()
+    local C = Config.Yazhu or {}
     local lang = self:_lang()
-    local fmt = arr[lang] or arr[2] or "你押注了%d"
-    local okF, s = pcall(string.format, fmt, tonumber(self.selectedAmount) or 0)
-    setText(w, okF and s or tostring(fmt))
-    print("[YazhuPanel][DIAG] tip 文案 lang=" .. tostring(lang) .. " amount=" .. tostring(self.selectedAmount))
+    local amount = tonumber(self.selectedAmount) or 0
+    local winArr = C.WinTexts or {}
+    local loseArr = C.LoseTexts or {}
+    local wf = winArr[lang] or winArr[2] or "赢  +%d"
+    local lf = loseArr[lang] or loseArr[2] or "输  -%d"
+    local okW, sw = pcall(string.format, wf, amount)
+    local okL, sl = pcall(string.format, lf, amount)
+    setText(self.widgets[TIP_WIN] or self:_widget(TIP_WIN), okW and sw or tostring(wf))
+    setText(self.widgets[TIP_LOSE] or self:_widget(TIP_LOSE), okL and sl or tostring(lf))
+    print("[YazhuPanel][DIAG] tip 文案 lang=" .. tostring(lang) .. " amount=" .. tostring(amount))
 end
 
 function YazhuPanelClient:ShowTip()
-    self._tipVisible = true
-    setVisible(self.widgets[TIP] or self:_widget(TIP), true)
+    self._tipsVisible = true
+    setVisible(self.widgets[TIP_WIN] or self:_widget(TIP_WIN), true)
+    setVisible(self.widgets[TIP_LOSE] or self:_widget(TIP_LOSE), true)
     self:_applyTipText()
 end
 
 function YazhuPanelClient:HideTip()
-    self._tipVisible = false
-    setVisible(self.widgets[TIP] or self:_widget(TIP), false)
+    self._tipsVisible = false
+    setVisible(self.widgets[TIP_WIN] or self:_widget(TIP_WIN), false)
+    setVisible(self.widgets[TIP_LOSE] or self:_widget(TIP_LOSE), false)
 end
 
 function YazhuPanelClient:ShowMask(state)
@@ -293,12 +353,14 @@ function YazhuPanelClient:_showAll()
         print("[YazhuPanel][DIAG] GetAllWidgets 失败 ok=" .. tostring(okA))
     end
 
-    -- 同一 canvas 里的 helppanel 是帮助页，必须隐藏；mask/tip 未确认时也隐藏（父面板显示会带出子控件）
-    for _, nm in ipairs({ HELP_ROOT, "background", "help_mid", "help_btn_close", "版本号", MASK, MASK_TIP, TIP }) do
+    -- 同一 canvas 里的 helppanel 是帮助页，必须隐藏；mask/tip_0/tip_1 未确认时也隐藏（父面板显示会带出子控件）
+    for _, nm in ipairs({ HELP_ROOT, "background", "help_mid", "help_btn_close", "版本号",
+                          MASK, MASK_TIP, TIP_WIN, TIP_LOSE }) do
         setVisible(self:_widget(nm), false)
     end
 
-    local names = { "bg", "title", "dou", "dou_value", YES, "tip", MASK, MASK_TIP }
+    local names = { "bg", "title", "dou", "dou_value", DOU_TITLE, OPP_TITLE, OPP_VALUE,
+                    YES, TIP_WIN, TIP_LOSE, MASK, MASK_TIP }
     for i = 0, GROUPS - 1 do
         names[#names + 1] = "select_bz_" .. i
         names[#names + 1] = "icon"
@@ -326,8 +388,9 @@ function YazhuPanelClient:_showAll()
         setVisible(self.widgets[MASK_TIP], true)
         self:_applyMaskText()
     end
-    if self._tipVisible then
-        setVisible(self.widgets[TIP], true)
+    if self._tipsVisible then
+        setVisible(self.widgets[TIP_WIN], true)
+        setVisible(self.widgets[TIP_LOSE], true)
         self:_applyTipText()
     end
 end
@@ -371,8 +434,8 @@ function YazhuPanelClient:_build()
         local index = i
         self:_bindButton("select_" .. i, function()
             if self.confirmed then return end
-            self:SetSelected(index)
-            self:ShowTip()   -- 点选择即显示/更新「你押注了XX」
+            if not self:SetSelected(index) then return end   -- 余额不足：点击无效
+            self:ShowTip()   -- 点选择即显示/更新「赢 +X」/「输 -X」
             if self.deps.onSelect then self.deps.onSelect(index) end
         end)
     end
@@ -442,8 +505,10 @@ function YazhuPanelClient:Reset()
     self.confirmed = false
     self.selectedIndex = nil
     self.selectedAmount = 0
+    self._oppBetAmount = nil
     self:HideMask()
     self:HideTip()
+    if self.canvas then self:_applyOppBetText() end
 end
 
 function YazhuPanelClient:Destroy()

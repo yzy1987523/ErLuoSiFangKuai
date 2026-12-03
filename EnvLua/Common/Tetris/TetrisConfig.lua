@@ -1580,10 +1580,11 @@ TetrisConfig.StartScreen = {
         text_cj  = { "成长",   "Growth",   "النمو" },
     },
 }
--- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou)/group_0..3/title/yes/tip/mask(mask_tip)）。
+-- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou,dou_title)/group_0..3/
+-- title/yes/df_dou_title/df_dou_value/tip_0/tip_1/mask(mask_tip)）。
 -- 真人对战：点开始 → 押注界面（跳过 AI 难度）→ 选 0/100/200/500 → yes 确认 → 双端押注齐 → 成功提示 1s → 技能选择。
 TetrisConfig.Yazhu = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-6919-f45e9886e23804a0aea643be3af70d522dab1358a9fa4343bfffce1b73670207",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-8051-230cc338ff2d297c9a97a93250e08c343a0362a8deb002bee56385755d083e68",
     -- 4 个押注选项金额（与 group_0..3 一一对应，value_X 写代码写入）
     Options = { 0, 100, 200, 500 },
     DefaultAmount = 100,             -- 余额 >= 100 时默认押 100，否则默认押 0
@@ -1593,11 +1594,16 @@ TetrisConfig.Yazhu = {
         waiting = { "等待对方押注", "Waiting for opponent's bet", "في انتظار رهان الخصم" },
         success = { "成功押注%d", "Bet %d placed", "تم الرهان %d" },
     },
-    -- title 是文本控件（非图片），三语标题；yes 是按钮，三语按钮文本（SetButtonText）
+    -- title/dou_title/df_dou_title 是文本控件（非图片）；yes 是按钮文本（SetButtonText）
     TitleTexts = { "押注", "Bet", "رهان" },
     ConfirmTexts = { "确认", "Confirm", "تأكيد" },
-    -- tip 控件文案（三语，%d 填本机押注额；点 select_X 选择时就更新「你押注了XX」）
-    TipTexts = { "你押注了%d", "You bet %d", "رهنت %d" },
+    DouTitleTexts = { "余额", "Balance", "الرصيد" },
+    OppTitleTexts = { "对方押注", "Opponent Bet", "رهان الخصم" },
+    -- df_dou_value：对方尚未上报押注时显示该文案；已押则直接写金额
+    OppWaitingTexts = { "对方正在押注", "Opponent is betting", "الخصم يراهن" },
+    -- tip_0/tip_1 文案（三语，%d 填本机选中的押注额）
+    WinTexts = { "赢  +%d", "Win  +%d", "فوز  +%d" },
+    LoseTexts = { "输  -%d", "Lose  -%d", "خسارة  -%d" },
     -- 三语图：控件名 → {zh,en,ar} 的 ImagePreset key；yes/select_X 走按钮图，其余走图片。
     LangImages = {},
 }

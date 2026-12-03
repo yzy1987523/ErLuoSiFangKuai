@@ -1915,7 +1915,8 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
 end
 
 -- [Yazhu] 客户端点 yes 后 CallServerFunction("P7_ReportBet", playerKey, amount, gen)；
--- 服务端按 playerKey 去重记账，真人数 need=min(count,2) 全部押注后广播 P7_BetDone(gen)；
+-- 服务端按 playerKey 去重记账，每收到一人押注即广播 P7_BetProgress(gen, key, amount) 供对方显示金额；
+-- 真人数 need=min(count,2) 全部押注后广播 P7_BetDone(gen)；
 -- gen 代号防跨局/重发串扰（与 ready gen 独立，押注发生在技能选择之前）。
 function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
     self._betGen = self._betGen or 0
@@ -1941,6 +1942,13 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         return
     end
     self._betKeys[key] = amt
+
+    -- [Yazhu] 单方押注到达即广播进度：对方据此把 df_dou_value 从「对方正在押注」刷成金额
+    local okProg, errProg = pcall(function()
+        self:CallClientFunctionMulticast("P7_BetProgress", g, key, amt)
+    end)
+    print("[Yazhu][Server/GS] 广播押注进度 key=" .. tostring(key) .. " amount=" .. tostring(amt) ..
+        " ok=" .. tostring(okProg) .. (okProg and "" or (" err=" .. tostring(errProg))))
 
     local playerCount = 0
     pcall(function()

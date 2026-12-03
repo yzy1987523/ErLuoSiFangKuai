@@ -44,6 +44,8 @@ TetrisClient.PendingPieceQueue = nil
 TetrisClient.PendingPieceQueueLen = 0
 -- [Yazhu] BetDone 广播可能早于实例创建，缓存于此模块表
 TetrisClient.PendingBetDone = nil
+-- [Yazhu] 单方押注进度广播早于实例创建时缓存（{gen, playerKey, amount}）
+TetrisClient.PendingBetProgress = nil
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -483,6 +485,14 @@ function TetrisClient:Init()
         TetrisClient.PendingBetDone = nil
         local gen, finalBet = cached[1], cached[2]
         self.host:AddTimerOnce(0.1, function() self:OnBetDone(gen, finalBet) end)
+    end
+    -- [Yazhu] 取早期押注进度广播缓存（对方先押时可能早于面板实例创建）
+    if TetrisClient.PendingBetProgress ~= nil then
+        local cached = TetrisClient.PendingBetProgress
+        TetrisClient.PendingBetProgress = nil
+        self.host:AddTimerOnce(0.1, function()
+            self:OnOpponentBet(cached[1], cached[2], cached[3])
+        end)
     end
 
     -- 音效（真人盘才建）；传 host 供 BGM 循环定时器使用
@@ -1023,6 +1033,18 @@ function TetrisClient:_reportBet()
     self.host:AddTimerOnce(1.5, function()
         if self.phase == "bet" and not self._betHandled then self:_reportBet() end
     end)
+end
+
+-- [Yazhu] 任一方押注到达时服务端广播进度；本机过滤自己，只更新对方押注额
+function TetrisClient:OnOpponentBet(gen, playerKey, amount)
+    local key = tonumber(playerKey) or 0
+    local selfKey = tonumber(self.selfKey) or 0
+    if key ~= 0 and selfKey ~= 0 and key == selfKey then return end
+    if self.yazhuPanel then
+        self.yazhuPanel:SetOpponentBet(amount)
+    end
+    print("[Yazhu][Client] 对方押注进度 gen=" .. tostring(gen) ..
+          " playerKey=" .. tostring(key) .. " amount=" .. tostring(amount))
 end
 
 -- 服务端广播双方押注齐：本机显示「成功押注XXX」1s → 隐藏押注界面 → 进入技能选择
