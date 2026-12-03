@@ -31,7 +31,7 @@ print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
 -- [临时测试] 单人点「开始」后显示押注界面；点确认只回到原单人流程，不上报服务端/不改存档。
 -- 测试完把本开关改回 false（或删除临时分支）即可恢复正式流程。
-local TEMP_SINGLE_BET_PANEL_TEST = false
+local TEMP_SINGLE_BET_PANEL_TEST = true
 
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
