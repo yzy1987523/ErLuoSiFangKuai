@@ -2,7 +2,7 @@
 -- 入口：开始界面装扮按钮 → TetrisClient:_openSkinPanel() → DressPanel.Open(host, ui)
 -- 面板：AssetRef["52_UMGCanvasPreset_23643900957972139"]，
 --       WoWUIMgr:ClientLoadUMGResAsync 本地加载 → panelWidget:GetWidgetFromName("zbpanel_*")
--- 写控件：子控件对象方法 SetVisible/SetTextContent/SetImageContent/SetButtonNormalImage/SetSize
+-- 写控件：子控件对象方法 SetVisible/SetTextContent/SetImageContent/SetButtonNormalImage/SetButtonPressedImage/SetSize
 -- 数据：EnvLua.Client.Tetris.Data.SkinConfig（47 件皮肤）；默认项外按 OwnedItems 判定解锁
 -- 层级：UILayers "Panel"（与声音/多语言/排行榜同层）
 -- 回退：资源未注册时回退旧场景预置 UI（CreativeInstance[PANEL_KEY] + GetUIObjectByUUID）
@@ -290,7 +290,10 @@ local function setBtnImg(name, imgKey)
     if not imgKey then return end
     local ref = (type(AssetRef) == "table") and AssetRef[imgKey] or nil
     local widget = w(name)
-    if widget and ref then pcall(function() widget:SetButtonNormalImage(ref) end) end
+    if widget and ref then
+        pcall(function() widget:SetButtonNormalImage(ref) end)
+        pcall(function() widget:SetButtonPressedImage(ref) end)
+    end
 end
 local function setSize(name, width, height)
     local widget = w(name)

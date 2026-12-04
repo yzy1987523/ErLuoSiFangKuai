@@ -1654,7 +1654,7 @@ TetrisConfig.UnlockConfirm = {
 -- [客户端资源面板] 装扮界面，由客户端本地加载生成；
 -- key 为 nil/未注册时回退旧场景预置 UI（CreativeInstance 的面板）。
 TetrisConfig.DressUI = {
-    ClientPanelKey = "52_UMGCanvasPreset_23643902316865229",
+    ClientPanelKey = "52_UMGCanvasPreset_23643901310651873",
 }
 -- [客户端资源面板] 排行榜界面已做成 UMG 资源（rankpanel），由客户端本地加载生成；
 -- key 为 nil/未注册时自动回退到上方预置 Config.Leaderboard.Panel 面板。
