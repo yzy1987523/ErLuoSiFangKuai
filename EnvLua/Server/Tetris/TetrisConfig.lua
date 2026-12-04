@@ -1690,13 +1690,13 @@ TetrisConfig.Puyo = {
 -- 本模块据此维护 SFX/BGM 两套音量，并在改 BGM 音量时"停了重播"以套用。
 TetrisConfig.Audio = {
     -- 默认 BGM 的 SoundPreset 资源键（在 vscode 插件注册的预设 Key）。
-    BGMId = "19_SoundPreset_181438040768165",
+    BGMId = "19_SoundPreset_181437779376545",
     -- 按 AI 难度切换的 BGM（共 3 个文件）。当前先用默认占位，后续替换为各自的 SoundPreset Key；
     -- 取值键为 TetrisMatch.aiDifficulty（"Easy"/"Normal"/"Hard"），非 AI 对局(-1)走默认 BGMId。
     DifficultyBGM = {
-        Easy   = "19_SoundPreset_181438040768165",   
-        Normal = "19_SoundPreset_181440656203011",   
-        Hard   = "19_SoundPreset_181438040768165",   -- 占位（后续替换）
+        Easy   = "19_SoundPreset_181437779376545",   
+        Normal = "19_SoundPreset_181439165202430",   
+        Hard   = "19_SoundPreset_181437739478113",   -- 占位（后续替换）
     },
     Step = 0.1,   -- 每次点击增减幅度（0.1 = 10%，0~1 共 10 档）
     -- 事件音效（胜利 / 失败 / 方块落地锁定 / 释放技能）：资源键为 SoundPreset Key（经 AssetRef 解析）。
