@@ -52,6 +52,7 @@ function TetrisClientBattle:new(host)
     o._boardReady = false
     o._loadingHidden = false
     o._fallStarted = false
+    o._quitFrozen = false   -- [QuitPanel] 对方退出后冻结下落；一局只置一次，不随新局复用
     o._boardSeats = nil
     -- [P8] 权威对账：本地即时跑，每落一块上报 lastLockedPiece；服务端回 ack 比对 score/lines
     o._authSeq = 0
@@ -763,6 +764,7 @@ function TetrisClientBattle:_reportBigFrame()
 end
 
 function TetrisClientBattle:_tryBeginFall()
+    if self._quitFrozen then return end
     if not (self._boardReady and self._loadingHidden and not self._fallStarted) then return end
     self._fallStarted = true
     local board = self.localGame and self.localGame.board
@@ -849,6 +851,18 @@ function TetrisClientBattle:OnOpponentSnapshot(snap)
     if snap.over then
         self:_settle(true, "opponent-over")
     end
+end
+
+-- [QuitPanel] 对方退出：冻结本盘下落/输入与 ClientGame 子定时器，保留盘面渲染。
+-- 不结算、不 Stop()（Stop 会释放 renderer 让盘面消失）；gravityTick 的 running 门控
+-- 在下一次定时器触发时停止续链，_tryBeginFall 的 _quitFrozen 门控阻止迟到启动。
+function TetrisClientBattle:FreezeForOpponentQuit()
+    if self._quitFrozen then return end
+    self._quitFrozen = true
+    self.running = false
+    if self.input then pcall(function() self.input:Disable() end) end
+    if self.localGame then pcall(function() self.localGame:Stop() end) end
+    print("[QuitPanel][Battle] 已冻结方块下落 running=" .. tostring(self.running))
 end
 
 function TetrisClientBattle:Stop()

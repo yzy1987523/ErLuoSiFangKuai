@@ -10,6 +10,7 @@ local AudioManager = require("EnvLua.Client.Tetris.Audio.AudioManager")
 local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
 local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
+local QuitPanelClient = require("EnvLua.Client.Tetris.UI.QuitPanelClient")
 local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
 local RankPanelClient = require("EnvLua.Client.Tetris.UI.RankPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
@@ -31,7 +32,7 @@ print("[DIAG][LOAD] TetrisClient 模块已加载 v=20261129a")
 
 -- [临时测试] 单人点「开始」后显示押注界面；点确认只回到原单人流程，不上报服务端/不改存档。
 -- 测试完把本开关改回 false（或删除临时分支）即可恢复正式流程。
-local TEMP_SINGLE_BET_PANEL_TEST = true
+local TEMP_SINGLE_BET_PANEL_TEST = false
 
 local TetrisClient = {}
 TetrisClient.__index = TetrisClient
@@ -46,6 +47,8 @@ TetrisClient.PendingPieceQueueLen = 0
 TetrisClient.PendingBetDone = nil
 -- [Yazhu] 单方押注进度广播早于实例创建时缓存（{gen, playerKey, amount}）
 TetrisClient.PendingBetProgress = nil
+-- [QuitPanel] 对方退出广播早于实例创建时缓存（{quitterKey, bIsEscape}）
+TetrisClient.PendingPlayerQuit = nil
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -79,6 +82,7 @@ function TetrisClient:new(host)
     o._betGen = 0               -- [Yazhu] 押注代号（与服务端握手，独立于 ready gen）
     o._betHandled = false       -- [Yazhu] 本局是否已处理 BetDone（幂等）
     o.betAmount = 0             -- [Yazhu] 双方取小后的最终押注额（双方 BetDone 后同步）
+    o._opponentQuitFrozen = false  -- [QuitPanel] 对方已退出；在 loading 期收到时据此冻结随后创建的 battle
     -- [BO3] 临时胜局计数（回开始界面清零）：myWins/oppWins 谁先到 2 谁赢整场
     o.myWins = 0
     o.oppWins = 0
@@ -124,6 +128,28 @@ function TetrisClient:OnModeInfo(isVersus, playerCount)
     }
     print("[P7][Mode][Client] 模式已缓存 isVersus=" .. tostring(self._modeInfo.isVersus) ..
         " 真人数=" .. tostring(self._modeInfo.playerCount))
+end
+
+-- ===== [QuitPanel] 对方退出游戏：服务端广播的兜底缓存 =====
+function TetrisClient:_takePendingPlayerQuit()
+    local p = TetrisClient.PendingPlayerQuit
+    if not p then return end
+    TetrisClient.PendingPlayerQuit = nil
+    self:OnOpponentQuit(p[1], p[2])
+end
+
+-- 只给仍在场的玩家弹提示；退出者本人按 playerKey 过滤（multicast 会回广播给发送方相关客户端）。
+function TetrisClient:OnOpponentQuit(quitterKey, bIsEscape)
+    local qk = tonumber(quitterKey) or 0
+    if qk > 0 and self.selfKey and qk == self.selfKey then return end
+    print("[QuitPanel][Client] 对方退出 quitterKey=" .. tostring(qk) ..
+        " selfKey=" .. tostring(self.selfKey) .. " escape=" .. tostring(bIsEscape))
+    self._opponentQuitFrozen = true
+    -- 正在对局则立即冻结下落；若还在 loading/技能阶段，battle 创建后由 _startBattle 补冻结。
+    if self.battle and self.battle.FreezeForOpponentQuit then
+        pcall(self.battle.FreezeForOpponentQuit, self.battle)
+    end
+    if self.quitPanel then self.quitPanel:Show() end
 end
 
 -- 是否真人对战：本地人数与服务端权威取「或」。
@@ -250,6 +276,7 @@ function TetrisClient:OnSettingsLoaded(lang, bgm, sfx, hasSave)
         -- [动态面板] 读档换语言不走面板按钮回调，需显式同步各动态面板
         if self.soundPanel then self.soundPanel:RefreshLang() end
         if self.loadingPanel then self.loadingPanel:RefreshLang() end
+        if self.quitPanel then self.quitPanel:RefreshLang() end
         if self.startPanel then self.startPanel:RefreshLang() end
         if self.rankPanel then self.rankPanel:RefreshLang() end
         if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
@@ -478,6 +505,8 @@ function TetrisClient:Init()
     -- [P7 模式分流] 取早期广播缓存 + 主动请求权威单/双人（决定点「开始」时是否显示 AI 难度面板）
     self:_takePendingModeInfo()
     self:_requestModeInfo(12)
+    -- [QuitPanel] 取早期对方退出广播缓存（早于实例创建时由 GameState 暂存）
+    self:_takePendingPlayerQuit()
 
     -- [Yazhu] 取早期 BetDone 广播缓存（早于实例创建时由 GameState 暂存）
     if TetrisClient.PendingBetDone ~= nil then
@@ -565,6 +594,7 @@ function TetrisClient:Init()
             if selfRef.ui then selfRef.ui:SetLang(lang) end
             if selfRef.soundPanel then selfRef.soundPanel:RefreshLang() end  -- 声音面板两行名字同步
             if selfRef.loadingPanel then selfRef.loadingPanel:RefreshLang() end  -- loading_text 同步
+            if selfRef.quitPanel then selfRef.quitPanel:RefreshLang() end        -- 退出提示三语同步
             if selfRef.startPanel then selfRef.startPanel:RefreshLang() end      -- 开始界面三语图片同步
             if selfRef.rankPanel then selfRef.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
             if selfRef.skillSelectPanel then selfRef.skillSelectPanel:RefreshLang() end
@@ -596,6 +626,12 @@ function TetrisClient:Init()
     -- [LoadingPanel] 客户端资源 loading 面板：双方就绪后本地加载 UMG 资源，
     -- 遮罩/进度条/loading_text 由本模块负责；资源未注册时 ClientUI:ShowLoading() 走旧预置面板。
     self.loadingPanel = LoadingPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+    })
+
+    -- [QuitPanel] 对方退出提示：本地加载 quittipa，UILayers.Quit=400 高于 loading。
+    -- 语言取本机存档：P9_RequestSettings → P9_SettingsData → ui:SetLang
+    self.quitPanel = QuitPanelClient:new(self.host, {
         getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
     })
 
@@ -1295,6 +1331,10 @@ function TetrisClient:_startBattle()
         self.battle.audio = selfRef.audio
         print("[Skill] TetrisClient 注入选中技能=" .. tostring(self.selectedSkill))
         self.battle:Start()
+        -- [QuitPanel] 对方在 loading/技能阶段已退出：新 battle 建好后立即冻结，避免随后误启动重力
+        if selfRef._opponentQuitFrozen and selfRef.battle.FreezeForOpponentQuit then
+            pcall(selfRef.battle.FreezeForOpponentQuit, selfRef.battle)
+        end
         -- [P7/BigFrame3D] 缓冲后再隐藏 loading + 启动重力：
         -- Start() 已立即本地灌 hold/next，等 BIGFRAME_WARMUP_SEC 让 UMG 异步加载完成，
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
@@ -1408,6 +1448,7 @@ function TetrisClient:_onNextRound()
     print("[BO3][Client] 开始下一局 → 技能选择 my=" .. tostring(self.myWins) .. " opp=" .. tostring(self.oppWins))
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
     self._allReadyHandled = false   -- 新一局：允许再次处理 AllReady 广播
+    self._opponentQuitFrozen = false -- [QuitPanel] 新一局重置冻结标记
     self._readyGen = (self._readyGen or 0)          -- 代号沿用递增，由 OnAllReady 推进，不重置
     if self.battle then pcall(function() self.battle:Stop() end) end
     self.battle = nil                -- 上一局 battle 已结算停盘，丢弃引用
@@ -1437,6 +1478,7 @@ function TetrisClient:_onSettleExit()
     if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(0, 0) end
     self.ui:OnExitClicked()
     if self.startPanel then self.startPanel:Show() end   -- 结算退出回开始界面
+    self._opponentQuitFrozen = false -- [QuitPanel] 返回开始界面重置冻结标记
     self.phase = "prepare"
 end
 
@@ -1490,6 +1532,7 @@ function TetrisClient:OnDestroy()
     if self.soundPanel then self.soundPanel:Destroy(); self.soundPanel = nil end
     if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
     if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
+    if self.quitPanel then self.quitPanel:Destroy(); self.quitPanel = nil end
     if self.startPanel then self.startPanel:Destroy(); self.startPanel = nil end
     if self.rankPanel then self.rankPanel:Destroy(); self.rankPanel = nil end
     if self.skillSelectPanel then self.skillSelectPanel:Destroy(); self.skillSelectPanel = nil end

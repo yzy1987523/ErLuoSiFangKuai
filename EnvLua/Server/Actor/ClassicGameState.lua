@@ -30,6 +30,8 @@ if not okEco then EconomyServer = nil print("[Eco][WARN] EconomyServer 加载失
 pcall(require, "EnvLua.Core.LuaHint.PropShopAPI")
 pcall(require, "EnvLua.Core.Define.RcEventIdDefine")
 local EV_PROP_PURCHASED = (type(RcEventIdDefine) == "table" and RcEventIdDefine.PropPurchased) or 230000
+-- [QuitPanel] 玩家退出会话事件（RcEventIdDefine.lua:226-230，@output PlayerState, bIsEscape）
+local EV_PLAYER_EXIT_GAME = (type(RcEventIdDefine) == "table" and RcEventIdDefine.PlayerExitGame) or 20003
 local BEAN_PROP_KEY = "40_PropPreset_1"
 local function beanPropId()
     if type(PropPreset) ~= "table" then return nil end
@@ -731,6 +733,35 @@ function ClassicGameState:OnReceiveBeginPlay()
     self:AddTimerOnce(2.0, function()
         self:BroadcastBoardTransform()
     end)
+
+    -- 5) [QuitPanel] 监听玩家退出会话：@listen PlayerState=nil（全部玩家），@output PlayerState, bIsEscape。
+    -- 服务端权威捕获后退给所有客户端，由仍在场的一端弹最高层提示面板；AddVPEvent 由 Release 自动清理。
+    if not self._playerExitRegistered then
+        self._playerExitRegistered = true
+        local okEv, errEv = pcall(function()
+            self:AddVPEvent(EV_PLAYER_EXIT_GAME, function(quitterPs, bIsEscape)
+                self:_onPlayerExitGame(quitterPs, bIsEscape)
+            end)
+        end)
+        print("[QuitPanel][Server/GS] PlayerExitGame 监听注册 event=" .. tostring(EV_PLAYER_EXIT_GAME) ..
+            " ok=" .. tostring(okEv) .. (okEv and "" or (" err=" .. tostring(errEv))))
+    end
+end
+
+-- [QuitPanel] 对方退出：取退出的 playerKey 广播到客户端；客户端按 key 过滤退出者本人。
+function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
+    local key = 0
+    if quitterPs and type(quitterPs.GetPlayerKey) == "function" then
+        local ok, k = pcall(function() return quitterPs:GetPlayerKey() end)
+        if ok then key = tonumber(k) or 0 end
+    end
+    print("[QuitPanel][Server/GS] PlayerExitGame key=" .. tostring(key) ..
+        " escape=" .. tostring(bIsEscape))
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P7_PlayerQuit", key, bIsEscape and 1 or 0)
+    end)
+    print("[QuitPanel][Server/GS] 广播 P7_PlayerQuit ok=" .. tostring(ok) ..
+        (ok and "" or (" err=" .. tostring(err))))
 end
 
 -- ===== 远景背景 3D UI 挂件：完全复刻正确版 TetrisMatch 的调用链 =====

@@ -1630,12 +1630,20 @@ TetrisConfig.AchievementUI = {
     PanelClientKey = "51_UMGPreset_CustomAsset-3-16026-1a2ff1f76bb85db327919be1a6fd05df9a537047a53acd7fb3684171003a9c64",
 }
 
--- 客户端动态 UMG 面板层级：数值越大越靠前；开始界面 < 浮层面板 < loading 遮罩。
+-- 客户端动态 UMG 面板层级：数值越大越靠前；开始界面 < 浮层面板 < loading 遮罩 < 对方退出提示。
 TetrisConfig.UILayers = {
     Start   = 100,
     Panel   = 200,
     Modal   = 250,
     Loading = 300,
+    Quit    = 400,
+}
+-- [客户端资源面板] 对方退出提示 quittipa（QuitPanelClient 本地动态加载，最高层）
+TetrisConfig.QuitPanel = {
+    ClientPanelKey = "51_UMGPreset_CustomAsset-3-692-5e022f2aa360d6129e8889c50067cc9a7bb383dfa3ba7fe73989e5afe1a81496",
+    TextName = "masktext",
+    -- 1=zh / 2=en / 3=ar，与 Tetris.Lang 存档取值一致
+    Texts = { "对方已退出游戏", "Opponent has left the game", "لقد غادر الخصم اللعبة" },
 }
 -- [客户端资源面板] 解锁确认弹窗，由客户端本地加载生成
 TetrisConfig.UnlockConfirm = {

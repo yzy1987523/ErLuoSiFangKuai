@@ -176,6 +176,22 @@ function ClassicGameState:P7_ModeInfo(isVersus, playerCount)
     end
 end
 
+-- ===== [QuitPanel] 服务端 PlayerExitGame 广播 → 转给 TetrisClient 弹最高层提示面板 =====
+function ClassicGameState:P7_PlayerQuit(quitterKey, bIsEscape)
+    print("[QuitPanel][Client/GS] P7_PlayerQuit 收到 quitterKey=" .. tostring(quitterKey) ..
+        " escape=" .. tostring(bIsEscape))
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    -- 可能早于 TetrisClient 实例创建（退出发生在开局前），缓存到模块表由 Init 取回
+    if Client.Current and Client.Current.OnOpponentQuit then
+        pcall(Client.Current.OnOpponentQuit, Client.Current, quitterKey, bIsEscape)
+        Client.PendingPlayerQuit = nil
+    else
+        Client.PendingPlayerQuit = { quitterKey, bIsEscape }
+        print("[QuitPanel][Client/GS] TetrisClient 未创建，缓存到 Pending")
+    end
+end
+
 -- ===== P7：玩家信息（服务端分配的名字+头像序号）=====
 function ClassicGameState:P7_PlayerInfo(list)
     print("[P7][Client/GS] 玩家信息收到, 人数=" .. tostring(type(list) == "table" and #list or 0))
