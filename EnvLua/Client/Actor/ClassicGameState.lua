@@ -116,6 +116,21 @@ function ClassicGameState:P7_BetDone(gen, finalBet)
     pcall(Client.Current.OnBetDone, Client.Current, gen, finalBet)
 end
 
+-- ===== [StartUI] 对手点了开始界面按钮（服务端广播，客户端按 playerKey 过滤自己）=====
+function ClassicGameState:P12_OpponentStartScreen(playerKey)
+    local key = tonumber(playerKey) or 0
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    if Client.Current and Client.Current.OnOpponentStartScreen then
+        pcall(Client.Current.OnOpponentStartScreen, Client.Current, key)
+        Client.PendingStartScreenClick = nil
+    else
+        -- 早于 TetrisClient 实例创建时缓存，Init 里取回
+        Client.PendingStartScreenClick = key
+        print("[StartUI][Client/GS] TetrisClient 未创建，缓存对手点开始 key=" .. tostring(key))
+    end
+end
+
 -- ===== P7：双方就绪广播（服务端仲裁双方/AI都准备好后下发，两端一起进 loading）=====
 function ClassicGameState:P7_AllReady(gen)
     print("[P7][Ready][Client/GS] AllReady 收到 gen=" .. tostring(gen))

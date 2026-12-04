@@ -23,6 +23,8 @@
 --   startbtn_0=排行榜  startbtn_1=多语言  startbtn_2=详细帮助  startbtn_3=声音
 --   startbtn_zb=装扮   startbtn_qd=签到    startbtn_cj=成就（待加）
 -- 未实现的签到/成就只打日志占位，不阻断界面。
+-- [StartUI] 新增：qd_bz/zb_bz（签到/装扮红点，默认显示+呼吸灯，点击对应按钮后本次登录永久隐藏）；
+--                tip_text（对手点开始时显示「对方正在等待开始」，默认隐藏）。
 local Config = require("EnvLua.Common.Tetris.TetrisConfig")
 local UILayers = require("EnvLua.Client.Tetris.UI.UILayers")
 
@@ -33,6 +35,19 @@ local EV_CLICK = 120000
 local ROOT = "start"
 local CONTAINERS = { "start", "dou Group" }
 local BEANS_TEXT = "dou_value"
+local TIP_TEXT = "tip_text"
+-- 红点控件 → 对应入口按钮：点按钮即永久隐藏（本次登录内）
+local BADGES = {
+    qd_bz = "startbtn_qd",
+    zb_bz = "startbtn_zb",
+}
+-- 模块级标志：客户端 VM 生命周期内持久，重登录重载模块后复位（符合「本次登录永久不再显示」）
+local badgeDismissed = { qd_bz = false, zb_bz = false }
+-- 呼吸灯参数与技能就绪图一致：1.8s 周期、0.35~1.0 透明度、0.1s 步进
+local BADGE_PERIOD = 1.8
+local BADGE_STEP = 0.1
+local BADGE_MIN = 0.35
+local BADGE_MAX = 1.0
 local BTNS = {
     { name = "startpanel_startbtn", key = "onStart" },
     { name = "startbtn_0", key = "onRank" },
@@ -70,6 +85,8 @@ function StartPanelClient:new(host, deps)
     o.widgets = {}
     o.beansText = nil
     o.visible = false
+    o.badgeBreath = {}   -- name -> { gen, timer }，每个红点独立呼吸链
+    o.waitingTip = false -- tip_text 目标显隐（跨 _showAll 重入保持一致）
     return o
 end
 
@@ -90,6 +107,93 @@ local function setVisible(w, visible)
         pcall(function() CustomUIAPI.SetWidgetVisible(nil, uuid, visible) end)
         pcall(function() CustomUIAPI.SetWidgetVisible(nil, tostring(uuid), visible) end)
     end
+end
+
+local function setOpacity(w, v)
+    if not w then return end
+    pcall(function() w:SetOpacity(v) end)
+end
+
+-- 停掉某个红点的呼吸链：递增 gen 让在途递归回调拒绝续期
+function StartPanelClient:_stopBadgeBreath(name)
+    local st = self.badgeBreath and self.badgeBreath[name]
+    if not st then return end
+    st.gen = (st.gen or 0) + 1
+    if st.timer then
+        pcall(function() self.host:RemoveTimer(st.timer) end)
+        st.timer = nil
+    end
+end
+
+-- 启动呼吸灯：从最亮起，先渐暗再渐亮，与 ClientUI 技能就绪图同参数
+function StartPanelClient:_startBadgeBreath(name)
+    if badgeDismissed[name] or not self.visible then return end
+    local w = self.widgets[name] or self:_widget(name)
+    if not w then return end
+    self:_stopBadgeBreath(name)
+    local st = { gen = 0, timer = nil }
+    self.badgeBreath[name] = st
+    local gen = st.gen
+    local mid = (BADGE_MAX + BADGE_MIN) * 0.5
+    local amp = (BADGE_MAX - BADGE_MIN) * 0.5
+    local stepRad = (BADGE_STEP / BADGE_PERIOD) * math.pi * 2
+    local phase = math.pi * 0.5
+    local function tick()
+        if badgeDismissed[name] or not self.visible or self.badgeBreath[name] ~= st or st.gen ~= gen then
+            st.timer = nil
+            return
+        end
+        phase = phase + stepRad
+        setOpacity(w, mid + amp * math.sin(phase))
+        st.timer = self.host:AddTimerOnce(BADGE_STEP, tick)
+    end
+    st.timer = self.host:AddTimerOnce(BADGE_STEP, tick)
+end
+
+-- 按当前标志刷新单个红点（_showAll 每次重入都调用，覆盖引擎异步重置）
+function StartPanelClient:_applyBadge(name)
+    local w = self.widgets[name] or self:_widget(name)
+    if badgeDismissed[name] then
+        self:_stopBadgeBreath(name)
+        setOpacity(w, 1.0)
+        setVisible(w, false)
+    else
+        setVisible(w, true)
+        self:_startBadgeBreath(name)
+    end
+end
+
+-- 点击签到/装扮按钮：本次登录永久隐藏对应红点
+function StartPanelClient:DismissBadge(name)
+    if not BADGES[name] or badgeDismissed[name] then return end
+    badgeDismissed[name] = true
+    self:_stopBadgeBreath(name)
+    local w = self.widgets[name] or self:_widget(name)
+    setOpacity(w, 1.0)
+    setVisible(w, false)
+    print("[StartUI][Badge] 点击后永久隐藏 name=" .. name)
+end
+
+function StartPanelClient:_tipText()
+    local arr = (Config.StartScreen or {}).WaitingText or {}
+    local lang = (self.deps.getLang and self.deps.getLang()) or 2
+    if lang < 1 or lang > 3 then lang = 2 end
+    return arr[lang] or arr[2]
+end
+
+-- 对手点开始 → 我方显示提示；false 隐藏。canvas 未加载时先存标志，Show 后应用。
+function StartPanelClient:SetWaitingTip(show)
+    self.waitingTip = show and true or false
+    local w = self.widgets[TIP_TEXT] or self:_widget(TIP_TEXT)
+    if not w then return end
+    if self.waitingTip then
+        local text = self:_tipText()
+        if type(text) == "string" then pcall(function() w:SetTextContent(text) end) end
+        setVisible(w, true)
+    else
+        setVisible(w, false)
+    end
+    print("[StartUI][Tip] show=" .. tostring(self.waitingTip))
 end
 
 -- 显示面板：canvas → root → 具名容器 → 全部子控件；缓存按钮 + 开交互 + 恢复不透明度 + 提层级
@@ -136,6 +240,13 @@ function StartPanelClient:_showAll()
             if w then self.widgets[name] = w end
         end
     end
+    -- [StartUI] GetAllWidgets 刚把全部控件设为可见，这里覆盖红点与提示的目标状态
+    for name in pairs(BADGES) do
+        self.widgets[name] = self.widgets[name] or self:_widget(name)
+        self:_applyBadge(name)
+    end
+    self.widgets[TIP_TEXT] = self.widgets[TIP_TEXT] or self:_widget(TIP_TEXT)
+    self:SetWaitingTip(self.waitingTip)
     self:RefreshLang()
 end
 
@@ -181,6 +292,14 @@ function StartPanelClient:RefreshLang()
             end
         end
     end
+    -- [StartUI] 语言切换时同步刷新等待提示
+    if self.waitingTip then
+        local w = self.widgets[TIP_TEXT] or self:_widget(TIP_TEXT)
+        if w then
+            local text = self:_tipText()
+            if type(text) == "string" then pcall(function() w:SetTextContent(text) end) end
+        end
+    end
 end
 
 -- 官方标准按钮绑定：uuid 必须 number（string 会静默不匹配）
@@ -209,6 +328,9 @@ function StartPanelClient:_build()
     for _, b in ipairs(BTNS) do
         self:_bindButton(b.name, function()
             print("[StartPanel][DIAG] 入口回调 name=" .. b.name .. " key=" .. b.key)
+            -- [StartUI] 点签到/装扮入口即永久隐藏对应红点（本次登录），不依赖面板是否打开成功
+            if b.key == "onSign" then self:DismissBadge("qd_bz") end
+            if b.key == "onSkin" then self:DismissBadge("zb_bz") end
             local fn = self.deps[b.key]
             if fn then
                 fn()
@@ -267,11 +389,16 @@ end
 -- 隐藏开始界面：只隐藏不销毁，便于重开复用（资源在 OnDestroy 才移除）
 function StartPanelClient:Hide()
     self.visible = false
+    for name in pairs(BADGES) do self:_stopBadgeBreath(name) end
+    self:SetWaitingTip(false)
     if self.canvas then pcall(function() self.canvas:SetVisible(false) end) end
 end
 
 function StartPanelClient:Destroy()
     self.visible = false
+    for name in pairs(BADGES) do self:_stopBadgeBreath(name) end
+    self.badgeBreath = {}
+    self.waitingTip = false
     if self.canvas then
         pcall(function() WoWUIMgr:RemoveUMGRes(self.canvas) end)
         self.canvas = nil

@@ -1561,7 +1561,7 @@ TetrisConfig.PreStartCover = ci("1_CreativeInstance_23643901701447055")
 -- 走与其它新面板（押注/签到/结算）相同的 PanelClientKey + ClientLoadUMGResAsync 加载路径。
 -- key 为 nil/未注册时自动回退到 SkillSelect.StartPanel/StartBtn 预置面板。
 TetrisConfig.StartScreen = {
-    PanelClientKey = "51_UMGPreset_CustomAsset-3-6045-47d8c3b9c12cb71264a52a4aef1dc50dc27c91b2a1e67848b5e2f224a8d4ce32",
+    PanelClientKey = "51_UMGPreset_CustomAsset-3-6692-f78f2649cb095d4a91c7a0051dafcd58425256c1e93bf69ec0b850b83ed84192",
     -- 开始界面三语图片：控件名 → {zh, en, ar} 的 ImagePreset key。
     -- 当前只登记「开始游戏」按钮；标题图不做多语言，其余 startbtn_* 待提供 key 后填入即可生效。
     LangImages = {
@@ -1579,6 +1579,8 @@ TetrisConfig.StartScreen = {
         text_qd  = { "签到",   "Check In", "تسجيل الدخول" },
         text_cj  = { "成长",   "Growth",   "النمو" },
     },
+    -- [StartUI] tip_text：对手已点「开始游戏」时我方显示（三语 {zh,en,ar}），默认隐藏。
+    WaitingText = { "对方正在等待开始", "Opponent is waiting to start", "الخصم ينتظر البدء" },
 }
 -- [客户端资源面板] 押注界面（新结构：yazhupanel > bg/dou_back(dou_value,dou,dou_title)/group_0..3/
 -- title/yes/df_dou_title/df_dou_value/tip_0/tip_1/mask(mask_tip)）。

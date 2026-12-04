@@ -702,6 +702,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P7_RequestModeInfo")    -- [P7] 模式信息请求（单人/双人，UI 分流用）
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
         self:RegisterServerFunction("P11_OpenBeanShop")      -- [Shop] 开始界面入口：服务端打开官方购买弹窗
+        self:RegisterServerFunction("P12_StartScreenClicked") -- [StartUI] 点开始界面按钮上报，服务端广播给其他客户端
     end)
     print("[P0][Server/GS] RegisterServerFunction = " .. tostring(okReg) .. " " .. tostring(errReg))
 
@@ -1871,6 +1872,26 @@ end
 -- 全员就绪（need = min(真人数,2)，单人 need=1 即 AI 恒就绪）后广播 P7_AllReady(gen)，两端同时进 loading。
 -- gen 代号防跨局/重发串扰：广播成功后 gen+1 且清空 ready 表，旧 gen 的上报被忽略；
 -- 若客户端 gen 落后（漏收广播，多为晚进入者），补发一次上一次广播的 gen（multicast，客户端侧幂等）。
+-- ===== [StartUI] 对手点开始界面按钮：客户端上报，服务端广播给其他人（客户端按 key 过滤自己）=====
+function ClassicGameState:P12_StartScreenClicked(playerKey)
+    local key = tonumber(playerKey) or 0
+    local playerCount = 0
+    pcall(function()
+        local ps = Game:GetAllPlayerStates()
+        if ps and ps.Num then playerCount = ps:Num() end
+    end)
+    if playerCount < 2 then
+        print("[StartUI][Server/GS] 单人/玩家不足，跳过等待提示广播 key=" .. tostring(key) ..
+            " 真人数=" .. tostring(playerCount))
+        return
+    end
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P12_OpponentStartScreen", key)
+    end)
+    print("[StartUI][Server/GS] 广播对手点开始 key=" .. tostring(key) ..
+        " 真人数=" .. tostring(playerCount) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+end
+
 function ClassicGameState:P7_PlayerReady(playerKey, gen)
     self._readyGen = self._readyGen or 0   -- 当前期望代号（本局广播将用这个值）
     local g = tonumber(gen) or 0

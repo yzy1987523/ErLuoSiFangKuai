@@ -675,6 +675,12 @@ function TetrisClient:Init()
         end,
     })
     if self.ui then self.ui.startPanelDynamic = self.startPanel:HasDynamicPanel() end
+    -- [StartUI] 取回可能早于实例创建的「对手点开始」广播缓存
+    if TetrisClient.PendingStartScreenClick ~= nil then
+        local cachedKey = TetrisClient.PendingStartScreenClick
+        TetrisClient.PendingStartScreenClick = nil
+        self.host:AddTimerOnce(0.1, function() self:OnOpponentStartScreen(cachedKey) end)
+    end
 
     -- [SkillSelectPanel] 客户端技能选择界面：动态 UMG 负责 2 个技能框显示；选中/就绪流程仍走 ClientUI
     self.skillSelectPanel = SkillSelectPanelClient:new(self.host, {
@@ -997,6 +1003,8 @@ local function showSingleStartFlow(self)
 end
 
 function TetrisClient:_onStartGame()
+    -- [StartUI] 上报「我已点开始界面按钮」，服务端广播给对手显示等待提示（单人跳过）
+    self:_reportStartScreenClicked()
     self._tempSingleBetTest = nil   -- [临时测试] 切模式时不把上局的测试态带进 PVP
     -- [BO3] 新的一场：清零临时胜局计数（回合结算不清零，只有回开始界面/点开始才清零）
     self.myWins, self.oppWins = 0, 0
@@ -1198,6 +1206,26 @@ function TetrisClient:_onSkillSlot(index)
     -- 广播 P7_AllReady，两端一起进 loading。单人 AI 视为恒就绪，仍走同一条双方就绪流程。
     self.phase = "ready"
     self:_reportPlayerReady()
+end
+
+-- ===== [StartUI] 点开始界面按钮 → 服务端广播给对手显示「对方正在等待开始」=====
+function TetrisClient:_reportStartScreenClicked()
+    local ok, err = pcall(function()
+        local gs = Game:GetGameState()
+        if gs then gs:CallServerFunction("P12_StartScreenClicked", self.selfKey or 0) end
+    end)
+    print("[StartUI][Client] 上报点开始 selfKey=" .. tostring(self.selfKey) ..
+        " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+end
+
+-- 对手点开始回调（S→C P12_OpponentStartScreen）：过滤自己；已离开开始界面则忽略
+function TetrisClient:OnOpponentStartScreen(playerKey)
+    local key = tonumber(playerKey) or 0
+    if self.selfKey ~= nil and key == self.selfKey then return end
+    if not self.startPanel then return end
+    if self.startPanel.canvas and not self.startPanel.visible then return end
+    self.startPanel:SetWaitingTip(true)
+    print("[StartUI][Client] 对手已点开始 key=" .. tostring(key) .. " → 显示 tip_text")
 end
 
 -- [P7 双方就绪] 上报本玩家就绪给服务端仲裁。gen 代号防跨局/漏收串扰。
