@@ -461,7 +461,13 @@ local function bindAll()
             return
         end
         if selState == "equipped" then return end   -- 已装备无需操作
-        -- 未解锁：弹二次确认
+        -- 非欢乐豆解锁项（签到/成就/等级）：条件未达成时按钮不可用，不弹确认框，也不走本地 SpendBeans 白送
+        if selState == "locked" and (selItem.price or 0) <= 0 then
+            print("[Dress] 非欢乐豆项未达解锁条件，点击无效 id=" .. tostring(selItem.id) ..
+                  " 条件=" .. tostring(needText(selItem)))
+            return
+        end
+        -- 未解锁且为欢乐豆商品（price>0）：弹二次确认
         if not unlockPanel then
             unlockPanel = UnlockConfirmPanel:new(hostRef, {
                 getLang = function() return langIdx() end,
