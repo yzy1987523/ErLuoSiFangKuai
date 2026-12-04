@@ -73,7 +73,7 @@ TetrisProgressConfig.Levels = {
     { level = 6,  total = 1000, need = 300, reward = { "豪爽勇士头像", "Heroic Warrior Avatar", "صورة المحارب الشجاع" }, imageKey = "23_ImagePreset_181442847540177" },
     { level = 7,  total = 1400, need = 400, reward = { "蓝围巾骑士头像", "Blue-Scarf Knight Avatar", "صورة الفارس ذو الوشاح الأزرق" }, imageKey = "23_ImagePreset_181441958246627" },
     { level = 8,  total = 1900, need = 500, reward = { "金属方块皮肤", "Metal Block Skin", "جلد المكعب المعدني" }, imageKey = "23_ImagePreset_181443640316119" },
-    { level = 9,  total = 2500, need = 600, reward = { "白金女战士头像", "Platinum Female Warrior Avatar", "صورة المحاربة البلاتينية" }, imageKey = "23_ImagePreset_181440998209269" },
+    { level = 9,  total = 2500, need = 600, reward = { "暗影女爵头像", "Shadow Countess Avatar", "صورة الكونتيسة الظلية" }, imageKey = "23_ImagePreset_181443097179217" },
     { level = 10, total = 3200, need = 700, reward = { "军事配套框", "Military Frame Set", "إطار عسكري" }, imageKey = "23_ImagePreset_181444018317251" },
 }
 
