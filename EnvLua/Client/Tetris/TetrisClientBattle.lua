@@ -667,12 +667,23 @@ function TetrisClientBattle:OnBoardTransform(seats)
         end
     end
     if not mine or not other or not mine.origin or not mine.right or not other.origin or not other.right then return end
-    -- [修复] 权威 playerKey 校正坐标判据：服务端 seats[].playerKey 可信；
+    -- [双人修复 2026-12-07] 两个 seat 的 playerKey 都非 0 = 真人对战（与服务端 versusKnown 同判据）。
+    -- 下面这段「权威 key 校正坐标判据」是按单人设计的（单人另一 seat key=0，真人 key 唯一可信）；
+    -- 双人时服务端 seat 映射若判错，校正会把客户端本来算对的坐标判据强行改错 → 双方盘面/控制权互换。
+    -- 故双人一律以「本地 pawn 离哪个盘近」的坐标判据为准，不按服务端 key 映射回改。
+    local k0 = tonumber(seats[1] and seats[1].playerKey) or 0
+    local k1 = tonumber(seats[2] and seats[2].playerKey) or 0
+    local versusKnown = (k0 ~= 0 and k1 ~= 0)
+    -- [修复] 权威 playerKey 校正坐标判据（仅单人）：服务端 seats[].playerKey 可信；
     -- 单人传送过渡期坐标判据偶发把玩家↔盘面判反（服务端 BroadcastBoardTransform 注释已记录），
     -- 判反会让 localRenderer.rightM 取到相反盘 → boardYaw 差 180°，
     -- 叠加普通行 SideOffsetM=6 + Scale=7.2³ 后整条出画。
     local curKey = tonumber(self.selfKey) or 0
-    if curKey ~= 0 then
+    if versusKnown then
+        print("[P7][Battle][Seat] 双人模式：跳过权威 key 校正，以坐标判据为准 mineIdx="
+            .. tostring((mineIdx or 0) - 1) .. " selfKey=" .. tostring(curKey))
+    end
+    if curKey ~= 0 and not versusKnown then
         for i, s in ipairs(seats) do
             if type(s) == "table" and tonumber(s.playerKey) == curKey then
                 if i ~= mineIdx then

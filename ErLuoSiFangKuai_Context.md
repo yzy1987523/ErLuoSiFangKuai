@@ -403,3 +403,9 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **修法（含同日口径纠正）**：`TetrisClient:_endBattle` 在 `final and not IsVersusMode()` 时置 `aiMode=true`，**仅 `winnerIsMe` 为真**才按 `EconomyConfig.AIReward[self.aiLevelKey]`（缺失则按 `aiQuality` 回退 Easy/Normal/Hard）算出展示用 `aiReward`；`JiesuanPanelClient:RefreshContent` 用 `aiMode` 分支，`aiReward>0` 时把 `+<奖励>` 放在真人所在行（`winnerIsMe` 决定 win/fail 组），输了则真人行 `0`、AI 行恒 `0`（不再出现 `+0/-0`）；非 `aiMode` 保持 PVP 的 `+bet/-bet`。纯展示，真实加豆仍由服务端 `OnAIModeReward(...,win)` 权威判定。
 - **待实跑**：单人三档打完整 BO3，赢时看 `[BO3][Client] ... aiMode=true aiReward=100/150/200`、真人行 `+100/150/200`、AI 行 `0`；输时看 `aiReward=nil`、两行均 `0`，且存档经验/豆不增加；PVP 最终结算仍显示 `+bet/-bet`。本机无 Lua 解释器，仅静态检查，未真机验证。
 
+### 双人控制权互换修正：权威 key 校正仅单人（2026-12-07，已改代码待实跑）
+- **根因**：`015d55da` 把 `OnBoardTransform` 控制权主判据改为坐标判据（`_resolveSeatsByPosition`，本地 pawn 到两盘中心距离，双人天然适配），但紧随其后的「权威 playerKey 校正」（`TetrisClientBattle.lua:670-687`，`curKey~=0` 时 key 匹配 seat 与坐标不同就强制改回）是按单人设计的（单人另一 seat key=0、真人 key 唯一可信）。双人时两个 seat 的 playerKey 都非 0，服务端 seat 映射一旦判错，该校正会把客户端算对的坐标判据改错 → 双方盘面/控制权互换。
+- **修法**：校正段前按 `seats[1].playerKey/seats[2].playerKey` 均非 0 判 `versusKnown`（与服务端 `ClassicGameState.lua:1100` 同判据），校正条件改 `if curKey ~= 0 and not versusKnown`；双人打印 `[P7][Battle][Seat] 双人模式：跳过权威 key 校正，以坐标判据为准` 并保留坐标判据结果。坐标判据不可用时仍走原 selfKey 回退（本就按 key 选，跳过校正无害）；单人行为完全不变。
+- **待实跑**：双人开局看 `[P7][Battle][Seat] 坐标判据生效 ... → 我方 seatX` + 紧随的「双人模式：跳过权威 key 校正」，且不再出现「坐标判据与权威 key 冲突」；两人各自控制面前盘、不再互换。单人三档若坐标判错仍应出现冲突校正。Lua 块配对 delta=(1,1)（新增一对 if/end），本机无 Lua 解释器，未真机验证。
+- **遗留**：服务端 `PlayGarbageFx(self._humanSeat or 0, ...)`（`ClassicGameState.lua:1822`）等仍写死 `_humanSeat`（单人假设）；若双人技能垃圾特效落盘错需另修。
+
