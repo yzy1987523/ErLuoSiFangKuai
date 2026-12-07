@@ -40,6 +40,9 @@ function TetrisSnapshot.Capture(board, meta)
         lines = board.lines or 0,
         level = board.level or 1,
         over = board.isGameOver and true or false,
+        -- [AI接管] 续盘所需：预览队列 + hold，跨端用扁平 number 数组/单值，避免 table 深层嵌套
+        nextQueue = board.getNextQueue and board:getNextQueue() or board.nextQueue or nil,
+        holdType = board.getHoldType and board:getHoldType() or board.holdType or nil,
         tag = meta and meta.tag or "",            -- 发送方标识（AI/对手）
         senderKey = meta and meta.senderKey or 0, -- P5-5b 双人快照：发送者 playerKey，客户端据此过滤自己
     }
@@ -88,6 +91,12 @@ function TetrisSnapshot.ApplyToBoard(snap, board)
     board.active = snap.active and {
         type = snap.active.type, rot = snap.active.rot, x = snap.active.x, y = snap.active.y,
     } or nil
+    -- [AI接管] 续盘：预览队列/hold 有则还原，无则沿用 Board 自带随机序列（不视为错误）
+    if type(snap.nextQueue) == "table" and #snap.nextQueue > 0 then
+        board.nextQueue = {}
+        for i = 1, #snap.nextQueue do board.nextQueue[i] = snap.nextQueue[i] end
+    end
+    if snap.holdType ~= nil then board.holdType = snap.holdType end
     return true
 end
 

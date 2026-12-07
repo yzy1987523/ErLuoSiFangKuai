@@ -49,6 +49,8 @@ TetrisClient.PendingBetDone = nil
 TetrisClient.PendingBetProgress = nil
 -- [QuitPanel] 对方退出广播早于实例创建时缓存（{quitterKey, bIsEscape}）
 TetrisClient.PendingPlayerQuit = nil
+-- [AI接管] 静默接管广播早于实例创建时缓存（{quitterKey, seat, gen}）
+TetrisClient.PendingAITakeover = nil
 
 local EV_CLICK = 120000
 -- PlayerBorn(10000)：玩家角色在出生点生成时触发。日志证实该事件比 OnRoundStart 晚约 5s，
@@ -83,6 +85,7 @@ function TetrisClient:new(host)
     o._betHandled = false       -- [Yazhu] 本局是否已处理 BetDone（幂等）
     o.betAmount = 0             -- [Yazhu] 双方取小后的最终押注额（双方 BetDone 后同步）
     o._opponentQuitFrozen = false  -- [QuitPanel] 对方已退出；在 loading 期收到时据此冻结随后创建的 battle
+    o._aiTakeover = nil            -- [AI接管] 本局静默接管信息 {quitterKey,seat,gen}；nil=未接管
     -- [BO3] 临时胜局计数（回开始界面清零）：myWins/oppWins 谁先到 2 谁赢整场
     o.myWins = 0
     o.oppWins = 0
@@ -126,6 +129,8 @@ function TetrisClient:OnModeInfo(isVersus, playerCount)
         isVersus = (isVersus == true or isVersus == 1),
         playerCount = tonumber(playerCount) or 0,
     }
+    -- [AI接管] 回到大厅后只认单人广播：清掉强制单人门控（服务端结算后已 BroadcastModeInfo 单人）
+    if self._modeInfo.isVersus == false then self._forceSingleAfterTakeover = false end
     print("[P7][Mode][Client] 模式已缓存 isVersus=" .. tostring(self._modeInfo.isVersus) ..
         " 真人数=" .. tostring(self._modeInfo.playerCount))
 end
@@ -152,10 +157,41 @@ function TetrisClient:OnOpponentQuit(quitterKey, bIsEscape)
     if self.quitPanel then self.quitPanel:Show() end
 end
 
+-- ===== [AI接管] 早期广播缓存取回（与 _takePendingPlayerQuit 对称）=====
+function TetrisClient:_takePendingAITakeover()
+    local p = TetrisClient.PendingAITakeover
+    if not p then return end
+    TetrisClient.PendingAITakeover = nil
+    self:OnAITakeover(p[1], p[2], p[3])
+end
+
+-- [AI接管] 对方退出后由服务端简单 AI 静默接管：只切对手盘数据源，不冻结、不弹提示。
+function TetrisClient:OnAITakeover(quitterKey, seat, gen)
+    local qk = tonumber(quitterKey) or 0
+    if qk > 0 and self.selfKey and qk == self.selfKey then return end  -- 退出者本人不处理
+    if self._aiTakeover and self._aiTakeover.gen == (tonumber(gen) or 0) then return end  -- 幂等
+    self._aiTakeover = { quitterKey = qk, seat = tonumber(seat) or 0, gen = tonumber(gen) or 0 }
+    -- 接管优先于旧退出提示：撤销可能的冻结标记（服务端只发一种广播，这里防早期缓存竞态）
+    self._opponentQuitFrozen = false
+    print("[AITakeover][Client] 静默接管 quitterKey=" .. tostring(qk) ..
+        " seat=" .. tostring(seat) .. " gen=" .. tostring(gen) ..
+        " phase=" .. tostring(self.phase))
+    -- 关键：不调 FreezeForOpponentQuit、不 Show quitPanel；旧退出提示若已弹出则收起
+    if self.quitPanel and self.quitPanel.Hide then pcall(self.quitPanel.Hide, self.quitPanel) end
+    if self.battle and self.battle.OnAITakeover then
+        pcall(self.battle.OnAITakeover, self.battle, qk, self._aiTakeover.seat, self._aiTakeover.gen)
+    else
+        -- 还在 loading/技能阶段：battle 创建后由 _startBattle 补做
+        print("[AITakeover][Client] battle 未就绪，待 _startBattle 补做接管标记")
+    end
+end
+
 -- 是否真人对战：本地人数与服务端权威取「或」。
 -- 本地看到 2 人立即判双人（不依赖广播是否及时）；本地只看到 1 人时以服务端为准
 -- （客户端 GetAllPlayerStates 可能只返回 relevant 玩家，且服务端开局早期可能误判单人后重播纠正）。
 function TetrisClient:IsVersusMode()
+    -- [AI接管] 接管局回大厅后强制单人，直到服务端确认单人模式广播到达（防退出者 PlayerState 滞留误判双人）
+    if self._forceSingleAfterTakeover then return false end
     local count = 0
     pcall(function()
         local arr = Game:GetAllPlayerStates()
@@ -507,6 +543,8 @@ function TetrisClient:Init()
     self:_requestModeInfo(12)
     -- [QuitPanel] 取早期对方退出广播缓存（早于实例创建时由 GameState 暂存）
     self:_takePendingPlayerQuit()
+    -- [AI接管] 取早期静默接管广播缓存；与旧退出提示互斥（接管优先）
+    self:_takePendingAITakeover()
 
     -- [Yazhu] 取早期 BetDone 广播缓存（早于实例创建时由 GameState 暂存）
     if TetrisClient.PendingBetDone ~= nil then
@@ -1363,6 +1401,13 @@ function TetrisClient:_startBattle()
         if selfRef._opponentQuitFrozen and selfRef.battle.FreezeForOpponentQuit then
             pcall(selfRef.battle.FreezeForOpponentQuit, selfRef.battle)
         end
+        -- [AI接管] 静默接管广播早于 battle 创建：补做接管标记（不冻结）；并撤掉可能的旧冻结
+        if selfRef._aiTakeover then
+            local t = selfRef._aiTakeover
+            if selfRef.battle.OnAITakeover then
+                pcall(selfRef.battle.OnAITakeover, selfRef.battle, t.quitterKey, t.seat, t.gen)
+            end
+        end
         -- [P7/BigFrame3D] 缓冲后再隐藏 loading + 启动重力：
         -- Start() 已立即本地灌 hold/next，等 BIGFRAME_WARMUP_SEC 让 UMG 异步加载完成，
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
@@ -1420,7 +1465,10 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
     -- [Eco][AI] 人机最终结算的展示奖励（仅显示；真实加豆由服务端 OnAIModeReward 权威写入）。
     -- 【口径】只有获胜才发/才显示，输了 human 行也显示 0；难度 key 缺失时按 quality 回退。
     local aiReward, aiMode = nil, false
-    if final and not self:IsVersusMode() then
+    -- [AI接管] 接管局不按人机奖励展示：押注按本局人机胜负结算，结算面板走 PVP 的 ±bet 行
+    if self._aiTakeover then
+        aiMode = false
+    elseif final and not self:IsVersusMode() then
         aiMode = true
         if winnerIsMe then
             local cfg = EconomyConfig.AIReward or {}
@@ -1477,6 +1525,7 @@ function TetrisClient:_onNextRound()
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
     self._allReadyHandled = false   -- 新一局：允许再次处理 AllReady 广播
     self._opponentQuitFrozen = false -- [QuitPanel] 新一局重置冻结标记
+    self._aiTakeover = nil          -- [AI接管] 新一局重置接管标记
     self._readyGen = (self._readyGen or 0)          -- 代号沿用递增，由 OnAllReady 推进，不重置
     if self.battle then pcall(function() self.battle:Stop() end) end
     self.battle = nil                -- 上一局 battle 已结算停盘，丢弃引用
@@ -1497,6 +1546,13 @@ end
 
 function TetrisClient:_onSettleExit()
     if self.phase ~= "settle" then return end
+    -- [AI接管] 接管局回大厅：强制缓存模式为单人，确保下次点开始走 AI 难度面板（不依赖人数广播时序）
+    local wasTakeover = (self._aiTakeover ~= nil)
+    if wasTakeover then
+        self._modeInfo = { isVersus = false, playerCount = 1 }
+        self._forceSingleAfterTakeover = true
+        print("[AITakeover][Client] 回大厅 → 强制单人模式，下次点开始走 AI 难度面板")
+    end
     -- 对局清理（服务端胜负上报已由 _endBattle 完成）
     if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
@@ -1507,6 +1563,8 @@ function TetrisClient:_onSettleExit()
     self.ui:OnExitClicked()
     if self.startPanel then self.startPanel:Show() end   -- 结算退出回开始界面
     self._opponentQuitFrozen = false -- [QuitPanel] 返回开始界面重置冻结标记
+    self._aiTakeover = nil          -- [AI接管] 回大厅清接管标记；下次点开始走单人流程
+    TetrisClient.PendingAITakeover = nil
     self.phase = "prepare"
 end
 

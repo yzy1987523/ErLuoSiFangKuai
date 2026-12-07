@@ -749,7 +749,60 @@ function ClassicGameState:OnReceiveBeginPlay()
     end
 end
 
--- [QuitPanel] 对方退出：取退出的 playerKey 广播到客户端；客户端按 key 过滤退出者本人。
+-- [AI接管] 对局是否进行中：以最近 10s 内收到过该玩家快照为准（仅 Battle 中上报），
+-- 避免加载/技能阶段退出误接管；退出方必须占一个 seat。
+-- 不用 os.time（沙箱未确认可用）：每次快照起一个 10s 定时器清活标志，用代号防止旧定时器误清新标志。
+local TAKEOVER_SNAP_TTL = 10.0
+function ClassicGameState:_isBattleInProgress(quitterKey)
+    if not (self._snapAlive and self._snapAlive[quitterKey]) then return false end
+    local sk = self._seatKeys
+    if not sk then return false end
+    return (sk[0] ~= 0 and sk[0] == quitterKey) or (sk[1] ~= 0 and sk[1] == quitterKey)
+end
+
+-- [AI接管] 静默启动接管：用退出方最后一帧快照续盘，仅广播 P7_AITakeover（不弹退出提示）。
+function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
+    if self._takeover and self._takeover.active then
+        print("[AITakeover][Server/GS] 已有接管，忽略重复退出 key=" .. tostring(quitterKey))
+        return
+    end
+    local snap = self._lastSnapByKey and self._lastSnapByKey[quitterKey] or nil
+    self._takeoverGen = (self._takeoverGen or 0) + 1
+    self._takeover = {
+        active = true, quitterKey = quitterKey, seat = quitterSeat,
+        gen = self._takeoverGen,
+    }
+    print("[AITakeover][Server/GS] 静默接管 key=" .. tostring(quitterKey) ..
+        " seat=" .. tostring(quitterSeat) .. " 快照=" .. tostring(snap ~= nil) ..
+        " gen=" .. tostring(self._takeoverGen))
+    -- 启动前先停单人旧 driver（若残留），再建接管 driver：简单档、无技能、沿用统一序列
+    local okDrv, drvOrErr = pcall(function()
+        local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
+        if self._p3Driver then
+            pcall(function() self._p3Driver:Stop() end)
+            self._p3Driver = nil
+        end
+        local aiFallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval("Easy")) or nil
+        self._p3Driver = Driver:new(self, {
+            quality = 0.5, tag = "AI-TAKEOVER", interval = 0.1, snapshotEvery = 1,
+            skillKey = nil, pieceQueue = self._pieceQueue,
+            seedSnapshot = snap, gravityInterval = aiFallInterval,
+            -- 不预填初始盘：接管盘由 seed 决定
+            initialLayout = nil,
+        })
+        self._p3Driver:Start()
+    end)
+    print("[AITakeover][Server/GS] 启动接管AI ok=" .. tostring(okDrv) ..
+        (okDrv and "" or (" err=" .. tostring(drvOrErr))))
+    -- 静默广播：不广播 P7_PlayerQuit，在场客户端据此切数据源、不冻结不弹面板
+    local okB, errB = pcall(function()
+        self:CallClientFunctionMulticast("P7_AITakeover", quitterKey, quitterSeat or 0, self._takeoverGen)
+    end)
+    print("[AITakeover][Server/GS] 广播 P7_AITakeover ok=" .. tostring(okB) ..
+        (okB and "" or (" err=" .. tostring(errB))))
+end
+
+-- [QuitPanel] 对方退出：取退出的 playerKey，按对局阶段分流——Battle 中静默 AI 接管，否则弹旧提示。
 function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
     local key = 0
     if quitterPs and type(quitterPs.GetPlayerKey) == "function" then
@@ -758,6 +811,12 @@ function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
     end
     print("[QuitPanel][Server/GS] PlayerExitGame key=" .. tostring(key) ..
         " escape=" .. tostring(bIsEscape))
+
+    local inBattle = self:_isBattleInProgress(key)
+    if inBattle then
+        self:_startAITakeover(key, self:_seatOfKey(key))
+        return
+    end
     local ok, err = pcall(function()
         self:CallClientFunctionMulticast("P7_PlayerQuit", key, bIsEscape and 1 or 0)
     end)
@@ -1430,11 +1489,45 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
     -- 旧逻辑要求两个客户端各自上报 final=true 才各自派彩；一方没收到结束信息时，
     -- 它的 stake 永远取不走 → 押注豆子不支付。现在按上报方胜负反推对手，一次给
     -- 双方派彩；用 _betGen 作本场 ID 幂等，第二条上报不会重复统计/加减豆。
-    if EconomyServer and playerCount >= 2 then
+    local reportKey = tonumber(playerKey) or 0
+    if EconomyServer and self._takeover and self._takeover.active then
+        -- [AI接管] 优先分支：退出方 ps 可能仍被计为真人数，故不依赖 playerCount。
+        -- 押注按人机结果结算：在场玩家按胜负走 PVP 口径（±stake + 统计/经验），不叠加 AI 豆奖励（避免双倍）；
+        -- 退出方只清 stake 记录（ps 可能已销毁，不写档）。
         local settleId = self._betGen or 0
         if self._finalSettledId ~= settleId then
             self._finalSettledId = settleId
-            local reportKey = tonumber(playerKey) or 0
+            local econPs = psByKeyInArray(players, reportKey) or players:Get(0)
+            if econPs then
+                pcall(EconomyServer.OnValidPVPSettle, self, econPs, reportKey, {
+                    win = finalWin,
+                    noSkillWin = (self._noSkillWinByKey and self._noSkillWinByKey[reportKey] == true),
+                    bestQuad = (self._bestQuadByKey and self._bestQuadByKey[reportKey]) or 0,
+                })
+            else
+                print("[Eco][WARN] 接管结算找不到在场玩家 key=" .. tostring(reportKey))
+            end
+            local qk = tonumber(self._takeover.quitterKey) or 0
+            if qk > 0 then
+                local stale = 0
+                pcall(function() stale = EconomyServer.TakeBet(qk) or 0 end)
+                print("[AITakeover][Eco] 退出方 stake 清账 key=" .. tostring(qk) ..
+                    " stake=" .. tostring(stale) .. "（ps 可能已销毁，不写档）")
+            end
+            -- 整场结束：清接管态/快照缓存，刷新模式为单人（客户端下次点开始走 AI 难度面板）
+            self._takeover = nil
+            self._lastSnapByKey = nil
+            self._snapAlive = nil
+            self._snapAliveGen = nil
+            self:BroadcastModeInfo(true)
+            print("[AITakeover][Server/GS] 整场结算完成，接管态已清，模式刷新为单人")
+        else
+            print("[AITakeover][Eco] 本场已结算，跳过重复派彩 settleId=" .. tostring(settleId))
+        end
+    elseif EconomyServer and playerCount >= 2 then
+        local settleId = self._betGen or 0
+        if self._finalSettledId ~= settleId then
+            self._finalSettledId = settleId
             for i = 0, players:Num() - 1 do
                 local ps = players:Get(i)
                 if ps then
@@ -1460,12 +1553,12 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
     elseif playerCount < 2 and EconomyServer then
         -- 人机：整场最终结算 1 次；仅获胜才发经验+豆（按所选难度 100/150/200），失败不发；
         -- 仍不计 PVP 统计/成就/胜场榜。finalWin 已被单人权威顶出标记改判过。
-        local econPs = psByKeyInArray(players, playerKey) or players:Get(0)
+        local econPs = psByKeyInArray(players, reportKey) or players:Get(0)
         if econPs then
             local diff = self._aiLevelKey or self._bgImageKey
-            pcall(EconomyServer.OnAIModeReward, self, econPs, playerKey, diff, finalWin)
+            pcall(EconomyServer.OnAIModeReward, self, econPs, reportKey, diff, finalWin)
         else
-            print("[Eco][WARN] 人机奖励找不到玩家 key=" .. tostring(playerKey))
+            print("[Eco][WARN] 人机奖励找不到玩家 key=" .. tostring(reportKey))
         end
     end
 
@@ -1786,6 +1879,26 @@ function ClassicGameState:P5_ReportSnapshot(snap)
     -- [单人初始盘面] 只有双人客户端会上报这份快照：收到即确认本局是 PVP，
     -- 清掉可能残留的单人难度 key，保证权威影子盘按空盘重建、绝不预填测试盘面。
     self._aiLevelKey = nil
+    -- [AI接管] 留底：按 senderKey 缓存最后一帧快照；接管时据此续盘，并以「10s 内有快照」判定对局进行中。
+    -- 接管生效后不再覆盖（避免退出方迟到帧污染接管盘）。
+    local senderKey = tonumber(snap.senderKey) or 0
+    if senderKey > 0 and not (self._takeover and self._takeover.active) then
+        self._lastSnapByKey = self._lastSnapByKey or {}
+        self._lastSnapByKey[senderKey] = snap
+        -- 活标志 + 代号：每帧快照续一个 10s 定时器，旧定时器到期时若代号已变则不清除新标志
+        self._snapAliveGen = self._snapAliveGen or {}
+        self._snapAlive = self._snapAlive or {}
+        local g = (self._snapAliveGen[senderKey] or 0) + 1
+        self._snapAliveGen[senderKey] = g
+        self._snapAlive[senderKey] = true
+        local gsRef = self
+        local keyRef = senderKey
+        self:AddTimerOnce(TAKEOVER_SNAP_TTL, function()
+            if gsRef._snapAliveGen and gsRef._snapAliveGen[keyRef] == g then
+                gsRef._snapAlive[keyRef] = nil
+            end
+        end)
+    end
     local okSend, err = pcall(function()
         self:CallClientFunctionMulticast("P5_OpponentSnapshot", snap)
     end)

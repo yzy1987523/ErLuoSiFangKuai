@@ -53,6 +53,7 @@ function TetrisClientBattle:new(host)
     o._loadingHidden = false
     o._fallStarted = false
     o._quitFrozen = false   -- [QuitPanel] 对方退出后冻结下落；一局只置一次，不随新局复用
+    o._opponentIsAI = false -- [AI接管] 对局中对方退出后由 AI 接管：对手盘改收 AI 快照，不冻结本地
     o._boardSeats = nil
     -- [P8] 权威对账：本地即时跑，每落一块上报 lastLockedPiece；服务端回 ack 比对 score/lines
     o._authSeq = 0
@@ -563,7 +564,8 @@ function TetrisClientBattle:_setupMode(realCount)
         -- 双人：定期上报本地盘快照给服务端中转（带 senderKey）
         local battleRef = self
         local function reportSnapshot()
-            if not battleRef.running or not battleRef.localGame then return end
+            -- [AI接管] 对方已由 AI 接管：停止真人快照上报（服务端不再中转，避免与 AI 快照竞争）
+            if not battleRef.running or not battleRef.localGame or battleRef._opponentIsAI then return end
             local snap = Snapshot.Capture(battleRef.localGame.board, { tag = "versus", senderKey = battleRef.selfKey })
             pcall(function()
                 local gs = Game:GetGameState()
@@ -838,9 +840,27 @@ function TetrisClientBattle:_tryBeginFall()
     self.host:AddTimerOnce(board:getGravityInterval(), gravityTick)
 end
 
+-- [AI接管] 对方退出后服务端简单 AI 静默接管：对手盘切收 AI 快照；不冻结、不清 renderer。
+function TetrisClientBattle:OnAITakeover(quitterKey, seat, gen)
+    if self._opponentIsAI and self._takeoverGen == (tonumber(gen) or 0) then return end
+    self._opponentIsAI = true
+    self._takeoverQuitterKey = tonumber(quitterKey) or 0
+    self._takeoverGen = tonumber(gen) or 0
+    -- 接管前若已因旧退出提示冻结（竞态），撤销冻结标记；battle 本身未 Stop，重力链按 running 续跑
+    self._quitFrozen = false
+    print("[AITakeover][Battle] 对手盘切 AI 快照 quitterKey=" .. tostring(self._takeoverQuitterKey) ..
+        " seat=" .. tostring(seat) .. " gen=" .. tostring(self._takeoverGen) ..
+        " running=" .. tostring(self.running))
+end
+
 -- 对手盘：由 GameState 的 P3_OnAISnapshot 调用，把快照画到右侧盘面。
 function TetrisClientBattle:OnOpponentSnapshot(snap)
     if not self.running or not self.oppRenderer then return end
+    -- [AI接管] 过滤退出方迟到真人快照（senderKey==quitterKey），避免与 AI 快照打架造成盘面回跳
+    if self._opponentIsAI and type(snap) == "table" then
+        local sk = tonumber(snap.senderKey) or 0
+        if sk > 0 and sk == self._takeoverQuitterKey then return end
+    end
     local rs = Snapshot.ToRenderState(snap)
     self.oppRenderer:Update(rs)
     -- [S3D] 小框(BehindBoardWidget)改客户端生成后，对手分数由本地快照直接写。

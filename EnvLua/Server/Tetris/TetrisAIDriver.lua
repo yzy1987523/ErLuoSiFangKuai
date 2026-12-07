@@ -38,6 +38,8 @@ function TetrisAIDriver:new(host, opts)
     o.initialLayout = opts.initialLayout or nil
     -- [AI 下落速度] AI 盘专用逐格间隔（秒）；nil=回退 Board 原重力（0.8）。
     o.gravityInterval = tonumber(opts.gravityInterval) or nil
+    -- [AI接管] 退出方最后一帧快照：Start 建盘后 ApplyToBoard 续盘；nil=全新盘（原单人路径不变）。
+    o.seedSnapshot = opts.seedSnapshot or nil
     local step = tonumber(opts.interval) or 0.1
     if step <= 0 then step = 0.1 end
     -- 快档（<=0.3s）直接用逐格间隔做步长，避免 Normal=0.22 被 0.1 步长量化出节奏抖动；
@@ -77,6 +79,14 @@ function TetrisAIDriver:Start()
     -- [PieceQueue] 从源头注入统一序列：Board:new 内 reset 已 fillQueue+spawn 出首块（序列[1]），
     -- 不能再额外 spawn（原第 56 行已删），否则 AI 首块变序列[2]，与真人错开一位。
     self.board = Board:new(self.pieceQueue, self.pieceQueue and #self.pieceQueue or 0, self.initialLayout)
+    -- [AI接管] 从退出方最后一帧快照续盘：grid/active/score/lines/nextQueue/hold 还原，对方盘不跳变。
+    if self.seedSnapshot then
+        local okApply, errApply = pcall(function()
+            Snapshot.ApplyToBoard(self.seedSnapshot, self.board)
+        end)
+        print("[P3][AIDriver] 接管续盘 ApplyToBoard ok=" .. tostring(okApply) ..
+            (okApply and "" or (" err=" .. tostring(errApply))))
+    end
     -- [AI 下落速度] AI 盘专用间隔（AIFallInterval）注入 Board；真人盘另走 FallInterval。
     if self.gravityInterval then self.board.gravityIntervalOverride = self.gravityInterval end
     -- [单人初始盘面] 与真人盘一致：预填满行按同一开关开局无分消除（不计分/不污染 combo）。

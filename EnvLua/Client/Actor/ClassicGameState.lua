@@ -207,6 +207,22 @@ function ClassicGameState:P7_PlayerQuit(quitterKey, bIsEscape)
     end
 end
 
+-- ===== [AI接管] 服务端静默接管广播 → 转给 TetrisClient 切对手盘数据源（不弹提示、不冻结）=====
+function ClassicGameState:P7_AITakeover(quitterKey, seat, gen)
+    print("[AITakeover][Client/GS] P7_AITakeover 收到 quitterKey=" .. tostring(quitterKey) ..
+        " seat=" .. tostring(seat) .. " gen=" .. tostring(gen))
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    if Client.Current and Client.Current.OnAITakeover then
+        pcall(Client.Current.OnAITakeover, Client.Current, quitterKey, seat, gen)
+        Client.PendingAITakeover = nil
+    else
+        -- 早于 TetrisClient 实例创建（退出发生在加载期）时缓存，由 Init 取回
+        Client.PendingAITakeover = { quitterKey, seat, gen }
+        print("[AITakeover][Client/GS] TetrisClient 未创建，缓存到 Pending")
+    end
+end
+
 -- ===== P7：玩家信息（服务端分配的名字+头像序号）=====
 function ClassicGameState:P7_PlayerInfo(list)
     print("[P7][Client/GS] 玩家信息收到, 人数=" .. tostring(type(list) == "table" and #list or 0))
@@ -230,8 +246,10 @@ end
 -- ===== P3 验证：接收服务端 AI 快照，Apply 到本地镜像 Board 并观察连续演进 =====
 function ClassicGameState:P3_OnAISnapshot(snap)
     -- [P5-5b] 双人模式忽略 AI 快照（服务端可能误启 AI，双人对手盘只认真人快照）
+    -- [AI接管] 例外：对局中对方退出后由 AI 接管，虽仍 isVersus=true，但对手盘须改收 AI 快照。
     local okV, BattleV = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
-    if okV and BattleV.Current and BattleV.Current.isVersus then return end
+    if okV and BattleV.Current and BattleV.Current.isVersus
+        and not BattleV.Current._opponentIsAI then return end
 
     self._p3mirror = self._p3mirror or nil
     local okInit, Board = pcall(require, "EnvLua.Common.Tetris.TetrisBoard")
