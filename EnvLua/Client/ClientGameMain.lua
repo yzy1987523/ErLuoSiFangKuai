@@ -17,11 +17,32 @@ local function GetTetrisClient()
     return TetrisClient
 end
 
+-- 客户端本地锁镜头输入：nil = 本地玩家，触屏/鼠标转视角一并屏蔽，不影响移动。
+-- 回读 IsCameraInputLocked 作为运行时验证：accepted 为引擎是否接受请求，IsLocked 为实际锁定态。
+local function SetCameraInputLocked(locked)
+    if type(CameraAPI) ~= "table" then
+        print("[ClientGameMain][Cam] CameraAPI 未注入，跳过镜头锁")
+        return false
+    end
+    local okCall, accepted = pcall(function()
+        return CameraAPI.LockCameraInput(nil, locked)
+    end)
+    local okQuery, lockedState = pcall(function()
+        return CameraAPI.IsCameraInputLocked(nil)
+    end)
+    print("[ClientGameMain][Cam] LockCameraInput(" .. tostring(locked) .. ")"
+        .. " pcall=" .. tostring(okCall) .. " accepted=" .. tostring(accepted)
+        .. " | IsLocked=" .. tostring(okQuery and lockedState or ("查询失败:" .. tostring(lockedState))))
+    return okCall and accepted == true
+end
+
 function ClientGameMain:OnStart()
     print("[ClientGameMain]OnStart")
     -- 构建版本确认：由 wow-sync.ps1 每次 push/sync 自增，用来确认当前跑的是否为最新上传版本
     local okVer, ver = pcall(function() return require("EnvLua.Common.BuildVersion") end)
     print("[BuildVersion] Client = " .. tostring(okVer and ver or ("读取失败:" .. tostring(ver))))
+    -- 整个游戏进程禁用转镜头：从开始界面起锁定，进程结束前再解锁
+    SetCameraInputLocked(true)
     -- 创建客户端总控（准备界面流程 + UI + 音效；对局交给 Battle）
     local ok, err = pcall(function()
         local Client = GetTetrisClient()
@@ -59,6 +80,8 @@ end
 --- OnDestroy: Cleanup callback before sandbox VM release. VP events registered via AddVPEvent are auto-removed after this callback returns
 function ClientGameMain:OnDestroy()
     print("[ClientGameMain]OnDestroy")
+    -- 进程释放前解锁，避免引擎跨进程残留锁定态
+    SetCameraInputLocked(false)
     if self.client then pcall(function() self.client:OnDestroy() end) end
 end
 
