@@ -11,6 +11,7 @@ local SoundPanelClient = require("EnvLua.Client.Tetris.Audio.SoundPanelClient")
 local LangPanelClient = require("EnvLua.Client.Tetris.Audio.LangPanelClient")
 local LoadingPanelClient = require("EnvLua.Client.Tetris.UI.LoadingPanelClient")
 local QuitPanelClient = require("EnvLua.Client.Tetris.UI.QuitPanelClient")
+local OpponentStartPanelClient = require("EnvLua.Client.Tetris.UI.OpponentStartPanelClient")
 local StartPanelClient = require("EnvLua.Client.Tetris.UI.StartPanelClient")
 local RankPanelClient = require("EnvLua.Client.Tetris.UI.RankPanelClient")
 local Battle = require("EnvLua.Client.Tetris.TetrisClientBattle")
@@ -637,6 +638,7 @@ function TetrisClient:Init()
             if selfRef.rankPanel then selfRef.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
             if selfRef.skillSelectPanel then selfRef.skillSelectPanel:RefreshLang() end
             if selfRef.aiPanel then selfRef.aiPanel:RefreshLang() end
+            if selfRef.opponentStartPanel then selfRef.opponentStartPanel:RefreshLang() end
         end,
         fallbackOpen = function()
             selfRef:_snapshotLang()
@@ -719,6 +721,18 @@ function TetrisClient:Init()
         TetrisClient.PendingStartScreenClick = nil
         self.host:AddTimerOnce(0.1, function() self:OnOpponentStartScreen(cachedKey) end)
     end
+
+    -- [OpponentStartPanel] 对方点开始时弹确认窗：btn_yes 等同点开始游戏，btn_no 仅关闭，倒计时到 0 自动同意
+    self.opponentStartPanel = OpponentStartPanelClient:new(self.host, {
+        getLang = function() return selfRef.ui and selfRef.ui.lang or 2 end,
+        onYes = function(reason)
+            print("[OpponentStart][Client] 确认开始 reason=" .. tostring(reason) .. " → 等同点击开始游戏")
+            selfRef:_onStartGame()
+        end,
+        onNo = function()
+            print("[OpponentStart][Client] 拒绝 → 仅关闭弹窗")
+        end,
+    })
 
     -- [SkillSelectPanel] 客户端技能选择界面：动态 UMG 负责 2 个技能框显示；选中/就绪流程仍走 ClientUI
     self.skillSelectPanel = SkillSelectPanelClient:new(self.host, {
@@ -1004,6 +1018,7 @@ function TetrisClient:_registerFlowButtons()
             if self.rankPanel then self.rankPanel:RefreshLang() end        -- [RankPanel] 表头三语同步
             if self.skillSelectPanel then self.skillSelectPanel:RefreshLang() end
             if self.aiPanel then self.aiPanel:RefreshLang() end
+            if self.opponentStartPanel then self.opponentStartPanel:RefreshLang() end
             if self.yazhuPanel then self.yazhuPanel:RefreshLang() end
             if self.helpPanel then self.helpPanel:RefreshLang() end
             if self.chengzhangPanel then self.chengzhangPanel:RefreshLang() end
@@ -1043,6 +1058,7 @@ end
 function TetrisClient:_onStartGame()
     -- [StartUI] 上报「我已点开始界面按钮」，服务端广播给对手显示等待提示（单人跳过）
     self:_reportStartScreenClicked()
+    if self.opponentStartPanel then self.opponentStartPanel:Close() end  -- 自己点开始时关掉可能残留的确认窗
     self._tempSingleBetTest = nil   -- [临时测试] 切模式时不把上局的测试态带进 PVP
     -- [BO3] 新的一场：清零临时胜局计数（回合结算不清零，只有回开始界面/点开始才清零）
     self.myWins, self.oppWins = 0, 0
@@ -1260,10 +1276,11 @@ end
 function TetrisClient:OnOpponentStartScreen(playerKey)
     local key = tonumber(playerKey) or 0
     if self.selfKey ~= nil and key == self.selfKey then return end
-    if not self.startPanel then return end
-    if self.startPanel.canvas and not self.startPanel.visible then return end
+    -- 已离开开始界面（押注/技能/Loading/对局）不再弹：自己点开始也会回传广播，避免自弹
+    if not self.startPanel or not self.startPanel.visible then return end
     self.startPanel:SetWaitingTip(true)
-    print("[StartUI][Client] 对手已点开始 key=" .. tostring(key) .. " → 显示 tip_text")
+    if self.opponentStartPanel then self.opponentStartPanel:Show() end
+    print("[StartUI][Client] 对手已点开始 key=" .. tostring(key) .. " → 显示 tip_text + 确认弹窗")
 end
 
 -- [P7 双方就绪] 上报本玩家就绪给服务端仲裁。gen 代号防跨局/漏收串扰。
@@ -1619,6 +1636,7 @@ function TetrisClient:OnDestroy()
     if self.langPanel then self.langPanel:Destroy(); self.langPanel = nil end
     if self.loadingPanel then self.loadingPanel:Destroy(); self.loadingPanel = nil end
     if self.quitPanel then self.quitPanel:Destroy(); self.quitPanel = nil end
+    if self.opponentStartPanel then self.opponentStartPanel:Destroy(); self.opponentStartPanel = nil end
     if self.startPanel then self.startPanel:Destroy(); self.startPanel = nil end
     if self.rankPanel then self.rankPanel:Destroy(); self.rankPanel = nil end
     if self.skillSelectPanel then self.skillSelectPanel:Destroy(); self.skillSelectPanel = nil end

@@ -1467,6 +1467,26 @@ TetrisConfig.QuitPanel = {
     -- 1=zh / 2=en / 3=ar，与 Tetris.Lang 存档取值一致
     Texts = { "对方已退出游戏", "Opponent has left the game", "لقد غادر الخصم اللعبة" },
 }
+-- [客户端资源面板] 真人对战「对方已点开始游戏」确认弹窗：一端点开始，另一端弹出本面板。
+-- 5 个控件：title / tip / btn_yes / btn_no / num；num 从 CountdownFrom 每秒倒数到 0，
+-- 到 0 仍未选择则自动走 btn_yes（等同直接点「开始游戏」）；btn_no 只关闭面板。
+TetrisConfig.OpponentStartPanel = {
+    ClientPanelKey = "51_UMGPreset_CustomAsset-3-2216-2a01470eaadb78ce89ff49d802f90f6ae38843f8de76758f5c02108e57baab37",
+    Layer = "Modal",             -- UILayers 名称，高于开始界面
+    CountdownFrom = 5,           -- num 起始数字（倒数到 0）
+    TickSec = 1.0,               -- 每秒一步：5→4→3→2→1→0
+    AutoAgreeDelay = 0.25,       -- 显示 0 后延迟自动同意，保证玩家能看到 0
+    TextName = {                 -- UMG 内实际子控件名（可在编辑器改名后同步这里）
+        title = "title", tip = "tip", num = "num",
+        yes = "btn_yes", no = "btn_no",
+    },
+    Texts = {                    -- 1=zh / 2=en / 3=ar
+        title = { "对方已进入对局", "Opponent has entered the match", "لقد دخل الخصم المباراة" },
+        tip   = { "对局即将开始", "The match is about to begin", "ستبدأ المباراة قريباً" },
+        yes   = { "立即开始", "Start Now", "ابدأ الآن" },
+        no    = { "拒绝", "Reject", "رفض" },
+    },
+}
 -- [客户端资源面板] 解锁确认弹窗，由客户端本地加载生成
 TetrisConfig.UnlockConfirm = {
     ClientPanelKey = "52_UMGCanvasPreset_23643900750496476",
