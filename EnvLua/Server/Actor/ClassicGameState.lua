@@ -671,6 +671,15 @@ end
 function ClassicGameState:OnReceiveBeginPlay()
     print("[P0][Server/GS] OnReceiveBeginPlay 触发")
 
+    -- [DualAI] 双 AI 分拆状态（与 _takeover 互斥）：拒绝开始/押注超时/技能超时时启用。
+    self._dualAI = nil
+    self._dualAIGen = 0
+    self._dualAIDrivers = {}
+    self._dualAIBetTimer = nil
+    self._dualAISkillTimer = nil
+    self._dualAIBetFirstKey = nil
+    self._dualAISkillFirstKey = nil
+
     -- 1) 注册 C→S 白名单方法（后续客户端可 CallServerFunction("P0_OnClientPing")）
     local okReg, errReg = pcall(function()
         self:RegisterServerFunction("P0_OnClientPing")
@@ -703,6 +712,9 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P7_RequestPieceQueue")  -- [PieceQueue] 客户端漏收队列时请求补发
         self:RegisterServerFunction("P11_OpenBeanShop")      -- [Shop] 开始界面入口：服务端打开官方购买弹窗
         self:RegisterServerFunction("P12_StartScreenClicked") -- [StartUI] 点开始界面按钮上报，服务端广播给其他客户端
+        self:RegisterServerFunction("P12_StartRejected")      -- [DualAI] 对方点开始时拒绝 → 分拆为各自单人人机
+        self:RegisterServerFunction("P7_DualAIBet")           -- [DualAI] 分拆后各自的押注额上报
+        self:RegisterServerFunction("P7_DualAIReady")         -- [DualAI] 分拆后各自的技能就绪上报
     end)
     print("[P0][Server/GS] RegisterServerFunction = " .. tostring(okReg) .. " " .. tostring(errReg))
 
@@ -754,6 +766,88 @@ end
 -- 判定参与者： occupies seat 或事件时刻仍有>=2人（退出者 PlayerState 可能滞留，故两者取或）。
 function ClassicGameState:_takeoverActive()
     return self._takeover and self._takeover.active == true
+end
+
+function ClassicGameState:_dualAIActive()
+    return self._dualAI and self._dualAI.active == true
+end
+
+-- [DualAI] 三类触发统一入口：彻底解除本场两名真人的配对，之后各自独立单人人机 BO3。
+-- 跨端 table 会被沙箱 wrapper 化，key/bet 一律用字符串下发，客户端自行拆成本地 table。
+function ClassicGameState:_enterDualAISplit(reason, firstKey, firstBet)
+    if self:_dualAIActive() or self:_takeoverActive() then
+        print("[DualAI][Server/GS] 已处于接管/分拆态，忽略重复触发 reason=" .. tostring(reason))
+        return
+    end
+    local keys, seen = {}, {}
+    local function addKey(k)
+        k = tonumber(k) or 0
+        if k > 0 and not seen[k] then seen[k] = true; keys[#keys + 1] = k end
+    end
+    if self._seatKeys then addKey(self._seatKeys[0]); addKey(self._seatKeys[1]) end
+    for k in pairs(self._startClickedKeys or {}) do addKey(k) end
+    for k in pairs(self._betKeys or {}) do addKey(k) end
+    for k in pairs(self._readyKeys or {}) do addKey(k) end
+    addKey(firstKey)
+    if #keys > 2 then
+        local trimmed = {}
+        for i = 1, 2 do trimmed[i] = keys[i] end
+        keys = trimmed
+    end
+    if #keys == 0 then
+        print("[DualAI][Server/GS][WARN] 找不到可拆分的真人 key，忽略触发 reason=" .. tostring(reason))
+        return
+    end
+
+    local betByKey = {}
+    for k, v in pairs(self._betKeys or {}) do betByKey[tonumber(k) or 0] = tonumber(v) or 0 end
+    if firstKey and tonumber(firstKey) > 0 then
+        betByKey[tonumber(firstKey)] = tonumber(firstBet) or 0
+    end
+    for _, k in ipairs(keys) do
+        if betByKey[k] == nil then betByKey[k] = 0 end
+    end
+
+    if self._dualAIBetTimer then pcall(function() self:RemoveTimer(self._dualAIBetTimer) end); self._dualAIBetTimer = nil end
+    if self._dualAISkillTimer then pcall(function() self:RemoveTimer(self._dualAISkillTimer) end); self._dualAISkillTimer = nil end
+    self._dualAIBetFirstKey = nil
+    self._dualAISkillFirstKey = nil
+
+    self._dualAIGen = (self._dualAIGen or 0) + 1
+    self._dualAI = {
+        active = true, gen = self._dualAIGen, reason = reason,
+        keys = keys, betByKey = betByKey,
+        skillByKey = self._dualAISkillByKey or {},
+        wins = {}, settled = {},
+    }
+    -- 清掉 PVP 等待态；betByKey 已快照进 _dualAI，双方不再互相等待。
+    self._betKeys = {}
+    self._readyKeys = {}
+
+    local keyParts, betParts = {}, {}
+    for _, k in ipairs(keys) do
+        keyParts[#keyParts + 1] = tostring(k)
+        betParts[#betParts + 1] = tostring(k) .. ":" .. tostring(betByKey[k] or 0)
+    end
+    local keysStr = table.concat(keyParts, ",")
+    local betsStr = table.concat(betParts, ";")
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P7_DualAISplit", self._dualAIGen, tostring(reason),
+            keysStr, betsStr, tonumber(firstKey) or 0)
+    end)
+    print("[DualAI][Server/GS] 分拆 gen=" .. tostring(self._dualAIGen) ..
+        " reason=" .. tostring(reason) .. " keys=" .. keysStr .. " bets=" .. betsStr ..
+        " 广播ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+    self:BroadcastModeInfo(true)
+end
+
+-- [DualAI] B 点「拒绝」时上报：只解除配对，不立刻开打；双方之后各自走自己的单人流程。
+function ClassicGameState:P12_StartRejected(playerKey, gen)
+    local key = tonumber(playerKey) or 0
+    print("[DualAI][Server/GS] P12_StartRejected key=" .. tostring(key) .. " gen=" .. tostring(gen))
+    if key <= 0 then return end
+    if self:_dualAIActive() or self:_takeoverActive() then return end
+    self:_enterDualAISplit("start_reject", key, 0)
 end
 
 function ClassicGameState:_isMatchParticipant(quitterKey)
@@ -823,6 +917,46 @@ function ClassicGameState:_spawnTakeoverDriver()
         (okDrv and "" or (" err=" .. tostring(drvOrErr))))
 end
 
+-- [DualAI] 为指定真人启动自己的 AI 对手：难度/技能/速度都按该真人自身的押注与选择。
+function ClassicGameState:_spawnDualAIDriver(targetKey)
+    if not self:_dualAIActive() then return end
+    local d = self._dualAI
+    local key = tonumber(targetKey) or 0
+    if key <= 0 then return end
+    self._dualAIDrivers = self._dualAIDrivers or {}
+    if self._dualAIDrivers[key] and self._dualAIDrivers[key].running then
+        print("[DualAI][Server/GS] Driver 已运行，跳过 key=" .. tostring(key))
+        return
+    end
+    local bet = tonumber(d.betByKey and d.betByKey[key]) or 0
+    local diffKey = "Easy"
+    local q = 0.8
+    local aiFallInterval = nil
+    local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
+    if okCfg and C and C.DualAI then
+        diffKey = C.DualAI.DifficultyByBet and C.DualAI.DifficultyByBet[bet] or C.DualAI.DefaultDifficulty or "Easy"
+    end
+    if okCfg and C and C.AI and C.AI.DifficultyLevels and C.AI.DifficultyLevels[diffKey] then
+        q = tonumber(C.AI.DifficultyLevels[diffKey].Quality) or 0.8
+    end
+    if okCfg and C and C.GetAIFallInterval then aiFallInterval = C.GetAIFallInterval(diffKey) end
+    local skillKey = (d.skillByKey and d.skillByKey[key]) or nil
+    local okDrv, drvOrErr = pcall(function()
+        local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
+        local old = self._dualAIDrivers[key]
+        if old then pcall(function() old:Stop() end) end
+        self._dualAIDrivers[key] = Driver:new(self, {
+            quality = q, tag = "AI-DUAL-" .. tostring(key), interval = 0.1, snapshotEvery = 1,
+            skillKey = skillKey, pieceQueue = self._pieceQueue, seedSnapshot = nil,
+            gravityInterval = aiFallInterval, initialLayout = nil, targetKey = key,
+        })
+        self._dualAIDrivers[key]:Start()
+    end)
+    print("[DualAI][Server/GS] 启动 Driver key=" .. tostring(key) .. " bet=" .. tostring(bet) ..
+        " 难度=" .. tostring(diffKey) .. " quality=" .. tostring(q) .. " skill=" .. tostring(skillKey) ..
+        " ok=" .. tostring(okDrv) .. (okDrv and "" or (" err=" .. tostring(drvOrErr))))
+end
+
 -- [AI接管] 进入接管态：记录退出方，静默广播 P7_AITakeover（不弹退出提示）。
 -- 对局中（有快照）立即启动 AI；开局阶段等 AllReady 后再启动，避免 AI 独自跑完/顶出。
 function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
@@ -870,6 +1004,11 @@ function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
     end
     print("[QuitPanel][Server/GS] PlayerExitGame key=" .. tostring(key) ..
         " escape=" .. tostring(bIsEscape))
+    if self:_dualAIActive() then
+        -- [DualAI] 分拆后两人已无交集：一方退出只结束它自己的对局，不广播对方退出提示。
+        print("[DualAI][Server/GS] 分拆态退出，忽略对另一玩家的影响 key=" .. tostring(key))
+        return
+    end
     if self:_isMatchParticipant(key) then
         self:_startAITakeover(key, self:_seatOfKey(key))
         return
@@ -1170,7 +1309,7 @@ function ClassicGameState:BroadcastModeInfo(skipRetry)
         if ps and ps.Num then playerCount = ps:Num() end
     end)
     -- [AI接管] 接管态视为单人：在场玩家点开始走 AI 难度面板；退出者 PlayerState 滞留也不算双人
-    local isVersus = (playerCount >= 2) and not self:_takeoverActive()
+    local isVersus = (playerCount >= 2) and not self:_takeoverActive() and not self:_dualAIActive()
     self._modeInfo = { isVersus = isVersus, playerCount = playerCount }
     -- [AI接管] 独立记录「本场见过两名真人」：_modeInfo.isVersus 会被接管态/晚到单人广播覆盖，
     -- 早期退出时若退出者 PS 已移除，靠这个痕迹仍能把退出者判为对战参与者。
@@ -1495,6 +1634,58 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
     if self._p3Driver then
         pcall(function() self._p3Driver:Stop() end)
         self._p3Driver = nil
+    end
+    -- [DualAI] 分拆后各自与 AI 打 BO3：中间回合只记胜场，整场最终按自己押注一次 ±stake。
+    if self:_dualAIActive() then
+        local d = self._dualAI
+        local key = tonumber(playerKey) or 0
+        local finalWin = (win == true)
+        d.wins = d.wins or {}
+        d.settled = d.settled or {}
+        d.wins[key] = (d.wins[key] or 0) + (finalWin and 1 or 0)
+        local target = 2
+        local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
+        if okCfg and C and C.DualAI then target = tonumber(C.DualAI.RoundWinTarget) or target end
+        local dualFinal = (final == true) or (d.wins[key] >= target)
+        print("[DualAI][Server/GS] 回合结算 key=" .. tostring(key) .. " win=" .. tostring(finalWin) ..
+            " 本人胜场=" .. tostring(d.wins[key]) .. "/" .. tostring(target) ..
+            " final=" .. tostring(dualFinal))
+        if dualFinal and not d.settled[key] then
+            d.settled[key] = true
+            local bet = tonumber(d.betByKey and d.betByKey[key]) or 0
+            local players = Game:GetAllPlayerStates()
+            local ps = psByKeyInArray(players, key)
+            if ps and EconomyServer then
+                pcall(EconomyServer.OnValidPVPSettle, self, ps, key, {
+                    win = finalWin,
+                    noSkillWin = (self._noSkillWinByKey and self._noSkillWinByKey[key] == true),
+                    bestQuad = (self._bestQuadByKey and self._bestQuadByKey[key]) or 0,
+                })
+            else
+                print("[DualAI][Server/GS][WARN] 最终结算找不到玩家 key=" .. tostring(key))
+            end
+            local drv = self._dualAIDrivers and self._dualAIDrivers[key]
+            if drv then pcall(function() drv:Stop() end); self._dualAIDrivers[key] = nil end
+            pcall(function()
+                self:CallClientFunctionMulticast("P7_DualAIFinal", key, finalWin and 1 or 0, bet, d.wins[key])
+            end)
+            print("[DualAI][Server/GS] 整场结算 key=" .. tostring(key) .. " stake=" .. tostring(bet) ..
+                " win=" .. tostring(finalWin))
+        end
+        if dualFinal then
+            local allDone = true
+            for _, k in ipairs(d.keys or {}) do
+                if not d.settled[k] then allDone = false end
+            end
+            if allDone then
+                for _, drv in pairs(self._dualAIDrivers or {}) do pcall(function() drv:Stop() end) end
+                self._dualAIDrivers = {}
+                self._dualAI = nil
+                self:BroadcastModeInfo(true)
+                print("[DualAI][Server/GS] 双方均完成分拆结算，清理分拆态")
+            end
+        end
+        return
     end
     -- [BO3] 回合结算不上传排行榜、不做引擎胜负上报；仅最终结算（有人累计2胜）才上报。
     if final ~= true then
@@ -1907,6 +2098,10 @@ end
 
 -- ===== P5-5b：单人请求启动 AI =====
 function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
+    if self:_dualAIActive() then
+        print("[DualAI][Server/GS] P5_RequestAI 忽略：分拆态由独立 Driver 管理 key=" .. tostring(difficultyKey))
+        return
+    end
     local playerCount = 0
     pcall(function()
         local ps = Game:GetAllPlayerStates()
@@ -1954,6 +2149,10 @@ end
 -- ===== P5-5b：双人快照中转（广播给所有客户端；客户端按 senderKey 过滤自己）=====
 function ClassicGameState:P5_ReportSnapshot(snap)
     if type(snap) ~= "table" then return end
+    if self:_dualAIActive() then
+        print("[DualAI][Server/GS] 分拆态忽略真人快照中转，双方对手盘只认各自 AI")
+        return
+    end
     -- [单人初始盘面] 只有双人客户端会上报这份快照：收到即确认本局是 PVP，
     -- 清掉可能残留的单人难度 key，保证权威影子盘按空盘重建、绝不预填测试盘面。
     self._aiLevelKey = nil
@@ -2079,10 +2278,17 @@ function ClassicGameState:P12_StartScreenClicked(playerKey)
         " 真人数=" .. tostring(playerCount) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
 end
 
-function ClassicGameState:P7_PlayerReady(playerKey, gen)
+function ClassicGameState:P7_PlayerReady(playerKey, gen, skillKey)
     self._readyGen = self._readyGen or 0   -- 当前期望代号（本局广播将用这个值）
     local g = tonumber(gen) or 0
     local key = tonumber(playerKey) or 0
+
+    if self:_dualAIActive() then
+        print("[DualAI][Server/GS] 分拆态忽略双人 ready 上报 key=" .. tostring(key))
+        return
+    end
+    self._dualAISkillByKey = self._dualAISkillByKey or {}
+    if skillKey ~= nil then self._dualAISkillByKey[key] = skillKey end
 
     if g < self._readyGen then
         -- 客户端 gen 落后 = 没收到上一次 AllReady（晚进入/广播漏收）→ 补发上一版广播，客户端 OnAllReady 幂等
@@ -2118,6 +2324,35 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
         return
     end
     self._readyKeys[key] = true
+
+    -- [DualAI] 首 ready 到达后 10 秒另一人还没 ready → 解除配对，双方各自单人人机 BO3。
+    local readyCnt = 0
+    for _ in pairs(self._readyKeys) do readyCnt = readyCnt + 1 end
+    if readyCnt == 1 and not self:_takeoverActive() and not self._dualAISkillTimer then
+        local sec = 10.0
+        local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
+        if okCfg and C and C.DualAI then sec = tonumber(C.DualAI.SkillTimeoutSec) or sec end
+        self._dualAISkillFirstKey = key
+        self._dualAISkillTimer = self:AddTimerOnce(sec, function()
+            self._dualAISkillTimer = nil
+            if self:_dualAIActive() or self:_takeoverActive() then return end
+            local cnt = 0
+            for _ in pairs(self._readyKeys or {}) do cnt = cnt + 1 end
+            if cnt >= 2 then return end
+            local bet = 0
+            if self._betKeys and self._dualAISkillFirstKey then
+                bet = tonumber(self._betKeys[self._dualAISkillFirstKey]) or 0
+            end
+            print("[DualAI][Server/GS] 技能超时 " .. tostring(sec) .. "s → 分拆 firstKey=" ..
+                tostring(self._dualAISkillFirstKey))
+            self:_enterDualAISplit("skill_timeout", self._dualAISkillFirstKey, bet)
+        end)
+        print("[DualAI][Server/GS] 首 ready 计时开始 " .. tostring(sec) .. "s key=" .. tostring(key))
+    elseif readyCnt >= 2 and self._dualAISkillTimer then
+        pcall(function() self:RemoveTimer(self._dualAISkillTimer) end)
+        self._dualAISkillTimer = nil
+        self._dualAISkillFirstKey = nil
+    end
 
     -- 服务端权威统计真人数（LuaArray :Num() 0 基），单人 need=1（AI 视为恒就绪）
     local playerCount = 0
@@ -2188,6 +2423,11 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
     local key = tonumber(playerKey) or 0
     local amt = tonumber(amount) or 0
 
+    if self:_dualAIActive() then
+        print("[DualAI][Server/GS] 分拆态忽略双人押注上报 key=" .. tostring(key))
+        return
+    end
+
     if g < self._betGen then
         -- gen 落后 = 漏收广播 → 补发上一版，客户端幂等
         local lastBet = self._lastBetAmount or 0
@@ -2232,6 +2472,30 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         " 已押=" .. tostring(betCount) .. "/" .. tostring(need) .. " gen=" .. tostring(g) ..
         " 接管=" .. tostring(self:_takeoverActive()))
 
+    -- [DualAI] 首押注到达后 10 秒仍无人押注 → 解除配对，双方各自单人人机。
+    if betCount == 1 and not self:_takeoverActive() and not self._dualAIBetTimer then
+        local sec = 10.0
+        local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
+        if okCfg and C and C.DualAI then sec = tonumber(C.DualAI.BetTimeoutSec) or sec end
+        self._dualAIBetFirstKey = key
+        self._dualAIBetFirstAmt = amt
+        self._dualAIBetTimer = self:AddTimerOnce(sec, function()
+            self._dualAIBetTimer = nil
+            if self:_dualAIActive() or self:_takeoverActive() then return end
+            local cnt = 0
+            for _ in pairs(self._betKeys or {}) do cnt = cnt + 1 end
+            if cnt >= 2 then return end
+            print("[DualAI][Server/GS] 押注超时 " .. tostring(sec) .. "s → 分拆 firstKey=" ..
+                tostring(self._dualAIBetFirstKey))
+            self:_enterDualAISplit("bet_timeout", self._dualAIBetFirstKey, self._dualAIBetFirstAmt)
+        end)
+        print("[DualAI][Server/GS] 首押注计时开始 " .. tostring(sec) .. "s key=" .. tostring(key))
+    elseif betCount >= 2 and self._dualAIBetTimer then
+        pcall(function() self:RemoveTimer(self._dualAIBetTimer) end)
+        self._dualAIBetTimer = nil
+        self._dualAIBetFirstKey = nil
+    end
+
     if betCount < need then return end
 
     local sendGen = self._betGen
@@ -2259,6 +2523,63 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         end
         self._betKeys = {}
     end
+end
+
+-- [DualAI] 分拆后各自押注：只写自己的 betByKey，不再参与双人 BetDone 仲裁。
+function ClassicGameState:P7_DualAIBet(playerKey, amount, gen)
+    if not self:_dualAIActive() then
+        print("[DualAI][Server/GS] P7_DualAIBet 到达但非分拆态，忽略 key=" .. tostring(playerKey))
+        return
+    end
+    local key = tonumber(playerKey) or 0
+    if key <= 0 then return end
+    local amt = tonumber(amount) or 0
+    self._dualAI.betByKey[key] = amt
+    if EconomyServer then pcall(EconomyServer.RecordBet, key, amt) end
+    print("[DualAI][Server/GS] 各自押注落账 key=" .. tostring(key) .. " amount=" .. tostring(amt) ..
+        " gen=" .. tostring(gen) .. " dualGen=" .. tostring(self._dualAI.gen))
+end
+
+-- [DualAI] 每个真人只推进自己那局：带 targetKey 的 AllReady，另一玩家不会因此进 loading。
+function ClassicGameState:P7_DualAIReady(playerKey, skillKey, gen)
+    if not self:_dualAIActive() then
+        print("[DualAI][Server/GS] P7_DualAIReady 到达但非分拆态，忽略 key=" .. tostring(playerKey))
+        return
+    end
+    local key = tonumber(playerKey) or 0
+    if key <= 0 then return end
+    local d = self._dualAI
+    d.readyKeys = d.readyKeys or {}
+    if d.readyKeys[key] then
+        print("[DualAI][Server/GS] 重复 ready 忽略 key=" .. tostring(key))
+        return
+    end
+    d.readyKeys[key] = true
+    d.skillByKey = d.skillByKey or {}
+    if skillKey ~= nil then d.skillByKey[key] = skillKey end
+
+    if (not self._pieceQueue or not self._pieceQueueStr) and TetrisPieceQueue then
+        local okGen, q = pcall(function() return TetrisPieceQueue.GenerateSequence(1000) end)
+        if okGen and type(q) == "table" and #q == 1000 then
+            self._pieceQueue = q
+            self._pieceQueueStr = table.concat(q, ",")
+        end
+    end
+    local qStr = self._pieceQueueStr or ""
+    local ok, err = pcall(function()
+        self:CallClientFunctionMulticast("P7_DualAIAllReady", key, d.gen, #qStr, qStr)
+    end)
+    print("[DualAI][Server/GS] 定向 AllReady targetKey=" .. tostring(key) ..
+        " dualGen=" .. tostring(d.gen) .. " skill=" .. tostring(skillKey) ..
+        " 广播ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+
+    local gsRef = self
+    self:AddTimerOnce(3.0, function()
+        if not gsRef:_dualAIActive() then return end
+        if gsRef._spawnDualAIDriver then
+            pcall(function() gsRef:_spawnDualAIDriver(key) end)
+        end
+    end)
 end
 
 -- [PieceQueue] 客户端漏收队列时请求补发：只回传给请求方（单播），用当前 gen 标记本局

@@ -87,6 +87,8 @@ function TetrisClient:new(host)
     o.betAmount = 0             -- [Yazhu] 双方取小后的最终押注额（双方 BetDone 后同步）
     o._opponentQuitFrozen = false  -- [QuitPanel] 对方已退出；在 loading 期收到时据此冻结随后创建的 battle
     o._aiTakeover = nil            -- [AI接管] 本局静默接管信息 {quitterKey,seat,gen}；nil=未接管
+    o._dualAI = nil                -- [DualAI] 分拆为各自单人人机 {gen,reason,keys,bets,firstKey}
+    o._dualAIBetPending = false    -- [DualAI] 是否等待本玩家自己的押注
     -- [BO3] 临时胜局计数（回开始界面清零）：myWins/oppWins 谁先到 2 谁赢整场
     o.myWins = 0
     o.oppWins = 0
@@ -166,6 +168,138 @@ function TetrisClient:_takePendingAITakeover()
     self:OnAITakeover(p[1], p[2], p[3])
 end
 
+-- ===== [DualAI] 早期分拆广播缓存取回 =====
+function TetrisClient:_takePendingDualAISplit()
+    local p = TetrisClient.PendingDualAISplit
+    if not p then return end
+    TetrisClient.PendingDualAISplit = nil
+    self:OnDualAISplit(p[1], p[2], p[3], p[4], p[5])
+end
+
+function TetrisClient:_takePendingDualAIAllReady()
+    local p = TetrisClient.PendingDualAIAllReady
+    if not p then return end
+    TetrisClient.PendingDualAIAllReady = nil
+    self:OnDualAIAllReady(p[1], p[2], p[3], p[4])
+end
+
+local function splitSimple(str, sep)
+    local out = {}
+    for part in string.gmatch(tostring(str or ""), "[^" .. sep .. "]+") do
+        out[#out + 1] = part
+    end
+    return out
+end
+
+function TetrisClient:_reportStartRejected()
+    local ok, err = pcall(function()
+        local gs = Game:GetGameState()
+        if gs then gs:CallServerFunction("P12_StartRejected", self.selfKey or 0, self._readyGen or 0) end
+    end)
+    print("[DualAI][Client] 上报拒绝开始 key=" .. tostring(self.selfKey) ..
+        " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+end
+
+function TetrisClient:_applyDualAIDifficulty(bet)
+    local betKey = tonumber(bet) or 0
+    local difficulty = (Config.DualAI and Config.DualAI.DifficultyByBet and Config.DualAI.DifficultyByBet[betKey])
+        or (Config.DualAI and Config.DualAI.DefaultDifficulty) or "Easy"
+    self.aiLevelKey = difficulty
+    local level = (Config.AI and Config.AI.DifficultyLevels and Config.AI.DifficultyLevels[difficulty]) or {}
+    self.aiQuality = tonumber(level.Quality) or 0.8
+    self.aiName = self:GetAIName()
+    print("[DualAI][Client] 按押注额定难度 bet=" .. tostring(betKey) ..
+        " → " .. tostring(difficulty) .. " quality=" .. tostring(self.aiQuality))
+end
+
+function TetrisClient:_enterDualAIBet()
+    self._dualAIBetPending = true
+    self._betHandled = false
+    self.phase = "bet"
+    if self.startPanel then self.startPanel:Hide() end
+    if self.ui then self.ui:OnStartClicked() end
+    if self.yazhuPanel and self.yazhuPanel:HasDynamicPanel() then
+        if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        self.yazhuPanel:Show()
+        print("[DualAI][Client] → 进入自己的押注界面")
+    else
+        self:_applyDualAIDifficulty(0)
+        self:_enterSkillSelect()
+    end
+end
+
+function TetrisClient:_backToStartForDualAI()
+    if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
+    if self.yazhuPanel then self.yazhuPanel:Hide() end
+    if self.skillSelectPanel then self.skillSelectPanel:Hide() end
+    if self.jiesuanPanel then self.jiesuanPanel:Close() end
+    if self.ui then self.ui:OnExitClicked() end
+    if self.startPanel then self.startPanel:Show() end
+    self.phase = "prepare"
+    self.myWins, self.oppWins = 0, 0
+    print("[DualAI][Client] 拒绝方回开始界面，等待自己点开始")
+end
+
+-- [DualAI] 服务端解除配对：双方会话从此完全解耦，之后各走各的押注/技能/BO3。
+function TetrisClient:OnDualAISplit(gen, reason, keysStr, betsStr, firstKey)
+    local g = tonumber(gen) or 0
+    if self._dualAI and self._dualAI.gen == g then return end
+    local keys = {}
+    for _, v in ipairs(splitSimple(keysStr, ",")) do keys[#keys + 1] = tonumber(v) or 0 end
+    local bets = {}
+    for _, part in ipairs(splitSimple(betsStr, ";")) do
+        local kv = splitSimple(part, ":")
+        if #kv >= 2 then bets[tonumber(kv[1]) or 0] = tonumber(kv[2]) or 0 end
+    end
+    local first = tonumber(firstKey) or 0
+    self._dualAI = { gen = g, reason = tostring(reason), keys = keys, bets = bets, firstKey = first }
+    self._aiTakeover = nil
+    if self.battle and self.battle.OnAITakeover then
+        pcall(self.battle.OnAITakeover, self.battle, 0, 0, g)
+    end
+    self._opponentQuitFrozen = false
+    if self.quitPanel then pcall(self.quitPanel.Hide, self.quitPanel) end
+    if self.opponentStartPanel then self.opponentStartPanel:Close() end
+    if self.yazhuPanel then self.yazhuPanel:Hide() end
+    local myKey = tonumber(self.selfKey) or 0
+    local myBet = bets[myKey] or 0
+    print("[DualAI][Client] 分拆生效 gen=" .. tostring(g) .. " reason=" .. tostring(reason) ..
+        " selfKey=" .. tostring(myKey) .. " firstKey=" .. tostring(first) .. " myBet=" .. tostring(myBet))
+
+    if reason == "start_reject" then
+        if myKey == first then
+            self:_backToStartForDualAI()
+        else
+            self:_enterDualAIBet()
+        end
+    elseif reason == "bet_timeout" then
+        if myKey == first then
+            self._dualAIBetPending = false
+            self.betAmount = myBet
+            self._betHandled = true
+            self:_applyDualAIDifficulty(myBet)
+            self.phase = "betDone"
+            self:_enterSkillSelect()
+        else
+            self:_enterDualAIBet()
+        end
+    elseif reason == "skill_timeout" then
+        self._dualAIBetPending = false
+        self.betAmount = myBet
+        self._betHandled = true
+        self:_applyDualAIDifficulty(myBet)
+        self.phase = "betDone"
+        if myKey == first then
+            self.phase = "ready"   -- 已选技能：重新上报自己这局的 ready
+            self.host:AddTimerOnce(0.2, function() self:_reportPlayerReady() end)
+        else
+            self:_enterSkillSelect()
+        end
+    else
+        self:_enterDualAIBet()
+    end
+end
+
 -- [AI接管] 对方退出后由服务端简单 AI 静默接管：只切对手盘数据源，不冻结、不弹提示。
 function TetrisClient:OnAITakeover(quitterKey, seat, gen)
     local qk = tonumber(quitterKey) or 0
@@ -203,6 +337,8 @@ end
 -- 本地看到 2 人立即判双人（不依赖广播是否及时）；本地只看到 1 人时以服务端为准
 -- （客户端 GetAllPlayerStates 可能只返回 relevant 玩家，且服务端开局早期可能误判单人后重播纠正）。
 function TetrisClient:IsVersusMode()
+    -- [DualAI] 分拆后两人已无交集，无论本地人数如何一律按单人。
+    if self._dualAI then return false end
     -- [AI接管] 接管局一律按单人：服务端已在接管态把模式广播为单人，且退出者 PlayerState 可能滞留，
     -- 若仍按本地人数判双人，会在开局阶段再进押注/等就绪而卡住。这里最高优先级短路。
     if self._aiTakeover or self._forceSingleAfterTakeover then return false end
@@ -559,6 +695,9 @@ function TetrisClient:Init()
     self:_takePendingPlayerQuit()
     -- [AI接管] 取早期静默接管广播缓存；与旧退出提示互斥（接管优先）
     self:_takePendingAITakeover()
+    -- [DualAI] 取早期分拆广播缓存（优先级高于接管）
+    self:_takePendingDualAISplit()
+    self:_takePendingDualAIAllReady()
 
     -- [Yazhu] 取早期 BetDone 广播缓存（早于实例创建时由 GameState 暂存）
     if TetrisClient.PendingBetDone ~= nil then
@@ -743,7 +882,8 @@ function TetrisClient:Init()
             selfRef:_onStartGame()
         end,
         onNo = function()
-            print("[OpponentStart][Client] 拒绝 → 仅关闭弹窗")
+            print("[OpponentStart][Client] 拒绝 → 上报服务端，分拆为各自单人人机")
+            selfRef:_reportStartRejected()
         end,
     })
 
@@ -1061,6 +1201,15 @@ local function showSingleStartFlow(self)
 end
 
 function TetrisClient:_onStartGame()
+    if self._dualAI then
+        -- [DualAI] 分拆后双方已无交集：点开始只进入自己的押注界面，不再向对方广播等待提示。
+        print("[DualAI][Client] 分拆态点开始 → 进入自己的押注界面")
+        self.myWins, self.oppWins = 0, 0
+        self.betAmount = 0
+        self._allReadyHandled = false
+        self:_enterDualAIBet()
+        return
+    end
     -- [StartUI] 上报「我已点开始界面按钮」，服务端广播给对手显示等待提示（单人跳过）
     self:_reportStartScreenClicked()
     if self.opponentStartPanel then self.opponentStartPanel:Close() end  -- 自己点开始时关掉可能残留的确认窗
@@ -1106,6 +1255,26 @@ end
 -- ===== [Yazhu] 真人对战押注流程 =====
 -- 点 yes：面板已显示 mask「等待对方押注」，此处上报服务端仲裁；1.5s 重发兜底防广播漏收。
 function TetrisClient:_onBetConfirm(amount)
+    if self._dualAI and self._dualAIBetPending then
+        -- [DualAI] 自己的押注只影响自己那场 AI 的难度，不再走双人 BetDone 等待。
+        self._dualAIBetPending = false
+        self.betAmount = tonumber(amount) or 0
+        self._betHandled = true
+        self:_applyDualAIDifficulty(self.betAmount)
+        if self.yazhuPanel then
+            self.yazhuPanel:Hide()
+            if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        end
+        pcall(function()
+            local gs = Game:GetGameState()
+            if gs then
+                gs:CallServerFunction("P7_DualAIBet", self.selfKey or 0, self.betAmount, self._dualAI.gen)
+            end
+        end)
+        self.phase = "betDone"
+        self:_enterSkillSelect()
+        return
+    end
     if self._tempSingleBetTest then
         -- [临时测试] 单人押注界面只做显示/交互测试：不上报服务端、不写押注额，直接回原单人流程。
         self._tempSingleBetTest = nil
@@ -1293,7 +1462,13 @@ function TetrisClient:_reportPlayerReady()
     self._readyGen = self._readyGen or 0
     local ok, err = pcall(function()
         local gs = Game:GetGameState()
-        if gs then gs:CallServerFunction("P7_PlayerReady", self.selfKey or 0, self._readyGen) end
+        if gs then
+            if self._dualAI then
+                gs:CallServerFunction("P7_DualAIReady", self.selfKey or 0, self.selectedSkill, self._dualAI.gen)
+            else
+                gs:CallServerFunction("P7_PlayerReady", self.selfKey or 0, self._readyGen, self.selectedSkill)
+            end
+        end
     end)
     print("[P7][Ready][Client] 上报 ready selfKey=" .. tostring(self.selfKey) ..
         " gen=" .. tostring(self._readyGen) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
@@ -1343,6 +1518,37 @@ function TetrisClient:OnAllReady(gen)
     self.ui:ShowLoading(dynamicLoading)
     if self.loadingPanel then self.loadingPanel:Show() end
     self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)  -- ③ 双方就绪后 loading 展示 → 开局
+end
+
+-- [DualAI] 只属于自己这局的 AllReady：按 targetKey 过滤，另一玩家无交集。
+function TetrisClient:OnDualAIAllReady(targetKey, gen, len, queueStr)
+    if not self._dualAI then return end
+    local tk = tonumber(targetKey) or 0
+    if tk ~= (tonumber(self.selfKey) or 0) then return end
+    if self._allReadyHandled then
+        print("[DualAI][Client] 定向 AllReady 重复，幂等跳过 targetKey=" .. tostring(tk))
+        return
+    end
+    self._allReadyHandled = true
+    self._readyGen = (tonumber(gen) or 0) + 1
+    self.phase = "loading"
+    local n = tonumber(len) or 0
+    if n > 0 then
+        local parts = splitSimple(queueStr, ",")
+        if #parts > 0 then
+            self.pieceQueue = parts
+            self.pieceQueueLen = #parts
+            self._pieceQueueGen = tonumber(gen) or 0
+        end
+    end
+    print("[DualAI][Client] 定向 AllReady targetKey=" .. tostring(tk) ..
+        " gen=" .. tostring(gen) .. " 队列=" .. tostring(self.pieceQueueLen))
+    self.ui:OnAllReady()
+    if self.skillSelectPanel then self.skillSelectPanel:Hide() end
+    local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
+    self.ui:ShowLoading(dynamicLoading)
+    if self.loadingPanel then self.loadingPanel:Show() end
+    self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)
 end
 
 function TetrisClient:_startBattle()
@@ -1430,6 +1636,12 @@ function TetrisClient:_startBattle()
                 pcall(selfRef.battle.OnAITakeover, selfRef.battle, t.quitterKey, t.seat, t.gen)
             end
         end
+        -- [DualAI] 分拆后对手盘同样只收自己 AI 的定向快照，并停掉真人快照上报。
+        if selfRef._dualAI then
+            if selfRef.battle.OnAITakeover then
+                pcall(selfRef.battle.OnAITakeover, selfRef.battle, 0, 0, selfRef._dualAI.gen)
+            end
+        end
         -- [P7/BigFrame3D] 缓冲后再隐藏 loading + 启动重力：
         -- Start() 已立即本地灌 hold/next，等 BIGFRAME_WARMUP_SEC 让 UMG 异步加载完成，
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
@@ -1494,7 +1706,8 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
     -- 【口径】只有获胜才发/才显示，输了 human 行也显示 0；难度 key 缺失时按 quality 回退。
     local aiReward, aiMode = nil, false
     -- [AI接管] 接管局不按人机奖励展示：押注按本局人机胜负结算，结算面板走 PVP 的 ±bet 行
-    if self._aiTakeover then
+    if self._aiTakeover or self._dualAI then
+        -- [DualAI] 与 AI 对战但按押注 ±stake 结算，结算面板走 PVP 的押注行。
         aiMode = false
     elseif final and not self:IsVersusMode() then
         aiMode = true
@@ -1593,6 +1806,13 @@ function TetrisClient:_onSettleExit()
     self._opponentQuitFrozen = false -- [QuitPanel] 返回开始界面重置冻结标记
     self._aiTakeover = nil          -- [AI接管] 回大厅清接管标记；下次点开始走单人流程
     TetrisClient.PendingAITakeover = nil
+    -- [DualAI] 分拆局回大厅：清掉分拆标记，下次点开始按自己的单人流程走。
+    if self._dualAI then
+        self._dualAI = nil
+        self._dualAIBetPending = false
+        self._modeInfo = { isVersus = false, playerCount = 1 }
+        print("[DualAI][Client] 回大厅清分拆标记 → 下次点开始走单人流程")
+    end
     self.phase = "prepare"
 end
 

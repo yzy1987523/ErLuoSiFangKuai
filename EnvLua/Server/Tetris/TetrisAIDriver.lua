@@ -32,6 +32,8 @@ function TetrisAIDriver:new(host, opts)
     o.host = host
     o.quality = opts.quality or 0.8
     o.tag = opts.tag or "AI"
+    -- [DualAI] >0 时快照只推给该 targetKey 的客户端；0/nil 保持旧行为（广播给所有）。
+    o.targetKey = tonumber(opts.targetKey) or 0
     -- [PieceQueue] 服务端统一序列（与真人同源）；nil=回退本地随机（老路径/队列未就绪）
     o.pieceQueue = opts.pieceQueue or nil
     -- [单人初始盘面] 与真人盘同一份 layout（按所选难度）；nil=双人/无配置，不预填。
@@ -457,7 +459,7 @@ function TetrisAIDriver:_broadcastSnapshot()
     -- 通过 GameState 广播：方法名 P3_OnAISnapshot 需在客户端 ClassicGameState 定义
     local ok, err = pcall(function()
         local gs = Game:GetGameState()
-        if gs then gs:CallClientFunctionMulticast("P3_OnAISnapshot", snap) end
+        if gs then gs:CallClientFunctionMulticast("P3_OnAISnapshot", snap, self.targetKey or 0) end
     end)
     if not ok then
         print("[P3][AIDriver] 广播快照失败: " .. tostring(err))

@@ -223,6 +223,33 @@ function ClassicGameState:P7_AITakeover(quitterKey, seat, gen)
     end
 end
 
+-- ===== [DualAI] 服务端解除配对广播 → 两端各自进入独立单人人机流程 =====
+function ClassicGameState:P7_DualAISplit(gen, reason, keysStr, betsStr, firstKey)
+    print("[DualAI][Client/GS] P7_DualAISplit 收到 gen=" .. tostring(gen) ..
+        " reason=" .. tostring(reason) .. " keys=" .. tostring(keysStr) ..
+        " bets=" .. tostring(betsStr) .. " firstKey=" .. tostring(firstKey))
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    if Client.Current and Client.Current.OnDualAISplit then
+        pcall(Client.Current.OnDualAISplit, Client.Current, gen, reason, keysStr, betsStr, firstKey)
+        Client.PendingDualAISplit = nil
+    else
+        Client.PendingDualAISplit = { gen, reason, keysStr, betsStr, firstKey }
+        print("[DualAI][Client/GS] TetrisClient 未创建，缓存到 Pending")
+    end
+end
+
+-- ===== [DualAI] 只推送给目标真人的 AllReady =====
+function ClassicGameState:P7_DualAIAllReady(targetKey, gen, len, queueStr)
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if not okC or type(Client) ~= "table" then return end
+    if Client.Current and Client.Current.OnDualAIAllReady then
+        pcall(Client.Current.OnDualAIAllReady, Client.Current, targetKey, gen, len, queueStr)
+    else
+        Client.PendingDualAIAllReady = { targetKey, gen, len, queueStr }
+    end
+end
+
 -- ===== P7：玩家信息（服务端分配的名字+头像序号）=====
 function ClassicGameState:P7_PlayerInfo(list)
     print("[P7][Client/GS] 玩家信息收到, 人数=" .. tostring(type(list) == "table" and #list or 0))
@@ -244,7 +271,14 @@ function ClassicGameState:P5_LeaderboardData(list, beanList)
 end
 
 -- ===== P3 验证：接收服务端 AI 快照，Apply 到本地镜像 Board 并观察连续演进 =====
-function ClassicGameState:P3_OnAISnapshot(snap)
+function ClassicGameState:P3_OnAISnapshot(snap, targetKey)
+    -- [DualAI] 快照带 targetKey 时只推给对应真人，避免 A 的 AI 画到 B 的对手盘。
+    local tk = tonumber(targetKey) or 0
+    if tk > 0 then
+        local okCl, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+        local myKey = (okCl and Client.Current and tonumber(Client.Current.selfKey)) or 0
+        if tk ~= myKey then return end
+    end
     -- [P5-5b] 双人模式忽略 AI 快照（服务端可能误启 AI，双人对手盘只认真人快照）
     -- [AI接管] 例外：对局中对方退出后由 AI 接管，虽仍 isVersus=true，但对手盘须改收 AI 快照。
     local okV, BattleV = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")

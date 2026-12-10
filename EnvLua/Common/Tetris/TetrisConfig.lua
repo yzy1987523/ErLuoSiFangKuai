@@ -2170,4 +2170,17 @@ TetrisConfig.Skin = {
     },
 }
 
+-- [DualAI] 真人对战分拆为各自单人人机 BO3 的配置。
+-- 触发源：拒绝开始 / 首押注后10秒无人押注 / 首ready后10秒无人选技能。
+TetrisConfig.DualAI = {
+    BetTimeoutSec = 10.0,
+    SkillTimeoutSec = 10.0,
+    -- 押注额 → AI 难度：0/100 简单，200 普通，500 困难；其他值回退简单。
+    DifficultyByBet = {
+        [0] = "Easy", [100] = "Easy", [200] = "Normal", [500] = "Hard",
+    },
+    DefaultDifficulty = "Easy",
+    RoundWinTarget = 2,
+}
+
 return TetrisConfig
