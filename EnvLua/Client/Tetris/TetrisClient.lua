@@ -182,8 +182,20 @@ function TetrisClient:OnAITakeover(quitterKey, seat, gen)
     if self.battle and self.battle.OnAITakeover then
         pcall(self.battle.OnAITakeover, self.battle, qk, self._aiTakeover.seat, self._aiTakeover.gen)
     else
-        -- 还在 loading/技能阶段：battle 创建后由 _startBattle 补做
+        -- 还在 loading/技能阶段：battle 创建后由 _startBattle 补做接管标记
         print("[AITakeover][Client] battle 未就绪，待 _startBattle 补做接管标记")
+    end
+    -- [AI接管] 押注阶段退出：对方不会再押注，面板的「等待对方押注」会永久挂起。
+    -- 直接收起押注面板进技能选择；押注额保留（若已报过），服务端 need=1 已能推进结算。
+    if self.phase == "bet" then
+        print("[AITakeover][Client] 押注阶段退出 → 跳过等待，直接进技能选择")
+        if self.yazhuPanel then
+            self.yazhuPanel:Hide()
+            if self.yazhuPanel.Reset then self.yazhuPanel:Reset() end
+        end
+        self._betHandled = true
+        self.phase = "betDone"
+        self.host:AddTimerOnce(0.3, function() self:_enterSkillSelect() end)
     end
 end
 
@@ -191,8 +203,9 @@ end
 -- 本地看到 2 人立即判双人（不依赖广播是否及时）；本地只看到 1 人时以服务端为准
 -- （客户端 GetAllPlayerStates 可能只返回 relevant 玩家，且服务端开局早期可能误判单人后重播纠正）。
 function TetrisClient:IsVersusMode()
-    -- [AI接管] 接管局回大厅后强制单人，直到服务端确认单人模式广播到达（防退出者 PlayerState 滞留误判双人）
-    if self._forceSingleAfterTakeover then return false end
+    -- [AI接管] 接管局一律按单人：服务端已在接管态把模式广播为单人，且退出者 PlayerState 可能滞留，
+    -- 若仍按本地人数判双人，会在开局阶段再进押注/等就绪而卡住。这里最高优先级短路。
+    if self._aiTakeover or self._forceSingleAfterTakeover then return false end
     local count = 0
     pcall(function()
         local arr = Game:GetAllPlayerStates()

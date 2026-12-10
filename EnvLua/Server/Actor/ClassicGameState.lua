@@ -749,20 +749,84 @@ function ClassicGameState:OnReceiveBeginPlay()
     end
 end
 
--- [AI接管] 对局是否进行中：以最近 10s 内收到过该玩家快照为准（仅 Battle 中上报），
--- 避免加载/技能阶段退出误接管；退出方必须占一个 seat。
--- 不用 os.time（沙箱未确认可用）：每次快照起一个 10s 定时器清活标志，用代号防止旧定时器误清新标志。
-local TAKEOVER_SNAP_TTL = 10.0
-function ClassicGameState:_isBattleInProgress(quitterKey)
-    if not (self._snapAlive and self._snapAlive[quitterKey]) then return false end
-    local sk = self._seatKeys
-    if not sk then return false end
-    return (sk[0] ~= 0 and sk[0] == quitterKey) or (sk[1] ~= 0 and sk[1] == quitterKey)
+-- [AI接管] 生命周期统一状态：真人对战中的任意时刻（开始界面/押注/技能/加载/对局）对手退出，
+-- 都进入同一接管态；仅启动时机不同——对局中立刻启动（有快照续盘），开局阶段延迟到全员就绪后启动。
+-- 判定参与者： occupies seat 或事件时刻仍有>=2人（退出者 PlayerState 可能滞留，故两者取或）。
+function ClassicGameState:_takeoverActive()
+    return self._takeover and self._takeover.active == true
 end
 
--- [AI接管] 静默启动接管：用退出方最后一帧快照续盘，仅广播 P7_AITakeover（不弹退出提示）。
+function ClassicGameState:_isMatchParticipant(quitterKey)
+    local key = tonumber(quitterKey) or 0
+    if key <= 0 then
+        print("[AITakeover][Server/GS] 参与者判定=false key=0（退出事件未给出有效 playerKey）")
+        return false
+    end
+    local seatHit = false
+    local sk = self._seatKeys
+    if sk and ((sk[0] ~= 0 and sk[0] == key) or (sk[1] ~= 0 and sk[1] == key)) then
+        seatHit = true
+    end
+    local count = 0
+    pcall(function()
+        local ps = Game:GetAllPlayerStates()
+        if ps and ps.Num then count = ps:Num() end
+    end)
+    -- 早期（开始界面/押注界面）seat 未锁、退出者 PS 可能已从人数统计里消失：
+    -- 不能只信当前人数与 _modeInfo 缓存；「本场见过两人」和「点过开始」都要能证明是对战参与者。
+    local modeVersus = (self._modeInfo and self._modeInfo.isVersus) == true
+    local startClicked = (self._startClickedKeys and self._startClickedKeys[key]) == true
+    local everVersus = self._everVersus == true
+    local hasBet = self._betKeys ~= nil and next(self._betKeys) ~= nil
+    local hasReady = self._readyKeys ~= nil and next(self._readyKeys) ~= nil
+    local hasQueue = self._pieceQueue ~= nil
+    local hit = seatHit or count >= 2 or modeVersus or startClicked
+        or (everVersus and not self._sessionSettled) or hasBet or hasReady or hasQueue
+    print("[AITakeover][Server/GS] 参与者判定=" .. tostring(hit) ..
+        " key=" .. tostring(key) .. " seat=" .. tostring(seatHit) ..
+        " 人数=" .. tostring(count) .. " modeVersus=" .. tostring(modeVersus) ..
+        " startClicked=" .. tostring(startClicked) .. " everVersus=" .. tostring(everVersus) ..
+        " settled=" .. tostring(self._sessionSettled == true) ..
+        " bet=" .. tostring(hasBet) .. " ready=" .. tostring(hasReady) ..
+        " queue=" .. tostring(hasQueue))
+    return hit
+end
+
+-- [AI接管] 真正拉起服务端 AI driver。有 seed 快照=对局中续盘；无快照=开局阶段新盘。
+function ClassicGameState:_spawnTakeoverDriver()
+    if not self:_takeoverActive() then return end
+    if self._p3Driver and self._p3Driver.running then
+        print("[AITakeover][Server/GS] 接管 driver 已在运行，跳过重复启动")
+        return
+    end
+    local t = self._takeover
+    local snap = self._lastSnapByKey and self._lastSnapByKey[t.quitterKey] or nil
+    local q = tonumber(self._aiQuality) or 0.5
+    local diffKey = self._aiLevelKey or "Easy"
+    local aiFallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval(diffKey)) or nil
+    local okDrv, drvOrErr = pcall(function()
+        local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
+        if self._p3Driver then
+            pcall(function() self._p3Driver:Stop() end)
+            self._p3Driver = nil
+        end
+        self._p3Driver = Driver:new(self, {
+            quality = q, tag = "AI-TAKEOVER", interval = 0.1, snapshotEvery = 1,
+            skillKey = nil, pieceQueue = self._pieceQueue,
+            seedSnapshot = snap, gravityInterval = aiFallInterval,
+            initialLayout = nil,   -- 接管盘由 seed 决定；无 seed 即空盘
+        })
+        self._p3Driver:Start()
+    end)
+    print("[AITakeover][Server/GS] 启动接管AI ok=" .. tostring(okDrv) ..
+        " quality=" .. tostring(q) .. " 快照=" .. tostring(snap ~= nil) ..
+        (okDrv and "" or (" err=" .. tostring(drvOrErr))))
+end
+
+-- [AI接管] 进入接管态：记录退出方，静默广播 P7_AITakeover（不弹退出提示）。
+-- 对局中（有快照）立即启动 AI；开局阶段等 AllReady 后再启动，避免 AI 独自跑完/顶出。
 function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
-    if self._takeover and self._takeover.active then
+    if self:_takeoverActive() then
         print("[AITakeover][Server/GS] 已有接管，忽略重复退出 key=" .. tostring(quitterKey))
         return
     end
@@ -770,31 +834,26 @@ function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
     self._takeoverGen = (self._takeoverGen or 0) + 1
     self._takeover = {
         active = true, quitterKey = quitterKey, seat = quitterSeat,
-        gen = self._takeoverGen,
+        gen = self._takeoverGen, snapReady = (snap ~= nil),
     }
     print("[AITakeover][Server/GS] 静默接管 key=" .. tostring(quitterKey) ..
         " seat=" .. tostring(quitterSeat) .. " 快照=" .. tostring(snap ~= nil) ..
         " gen=" .. tostring(self._takeoverGen))
-    -- 启动前先停单人旧 driver（若残留），再建接管 driver：简单档、无技能、沿用统一序列
-    local okDrv, drvOrErr = pcall(function()
-        local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
-        if self._p3Driver then
-            pcall(function() self._p3Driver:Stop() end)
-            self._p3Driver = nil
-        end
-        local aiFallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval("Easy")) or nil
-        self._p3Driver = Driver:new(self, {
-            quality = 0.5, tag = "AI-TAKEOVER", interval = 0.1, snapshotEvery = 1,
-            skillKey = nil, pieceQueue = self._pieceQueue,
-            seedSnapshot = snap, gravityInterval = aiFallInterval,
-            -- 不预填初始盘：接管盘由 seed 决定
-            initialLayout = nil,
-        })
-        self._p3Driver:Start()
-    end)
-    print("[AITakeover][Server/GS] 启动接管AI ok=" .. tostring(okDrv) ..
-        (okDrv and "" or (" err=" .. tostring(drvOrErr))))
-    -- 静默广播：不广播 P7_PlayerQuit，在场客户端据此切数据源、不冻结不弹面板
+    -- 立即刷新模式为单人：开局阶段退出后，在场玩家点开始应走单人 AI 流程
+    self:BroadcastModeInfo(true)
+    if self._sessionSettled then
+        -- 结算阶段退出：本局已结束，不再起 AI（否则 AI 在结算/大厅空跑）
+        print("[AITakeover][Server/GS] 结算阶段退出 → 不再启动 AI")
+    elseif snap then
+        self:_spawnTakeoverDriver()   -- 对局中：续盘接管
+    elseif self._allReadyBroadcast then
+        -- loading 阶段退出：AllReady 已广播过、没有下一次触发点，延后 3s 与开战对齐
+        local gsRef = self
+        self:AddTimerOnce(3.0, function() gsRef:_spawnTakeoverDriver() end)
+        print("[AITakeover][Server/GS] loading 阶段退出 → 3s 后启动接管AI")
+    else
+        print("[AITakeover][Server/GS] 开局阶段退出（无快照）→ AI 延迟到 AllReady 后启动")
+    end
     local okB, errB = pcall(function()
         self:CallClientFunctionMulticast("P7_AITakeover", quitterKey, quitterSeat or 0, self._takeoverGen)
     end)
@@ -802,7 +861,7 @@ function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
         (okB and "" or (" err=" .. tostring(errB))))
 end
 
--- [QuitPanel] 对方退出：取退出的 playerKey，按对局阶段分流——Battle 中静默 AI 接管，否则弹旧提示。
+-- [QuitPanel] 对方退出：对战参与者一律静默 AI 接管（任意时刻），非对战参与者保持旧提示。
 function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
     local key = 0
     if quitterPs and type(quitterPs.GetPlayerKey) == "function" then
@@ -811,9 +870,7 @@ function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
     end
     print("[QuitPanel][Server/GS] PlayerExitGame key=" .. tostring(key) ..
         " escape=" .. tostring(bIsEscape))
-
-    local inBattle = self:_isBattleInProgress(key)
-    if inBattle then
+    if self:_isMatchParticipant(key) then
         self:_startAITakeover(key, self:_seatOfKey(key))
         return
     end
@@ -1112,13 +1169,18 @@ function ClassicGameState:BroadcastModeInfo(skipRetry)
         local ps = Game:GetAllPlayerStates()
         if ps and ps.Num then playerCount = ps:Num() end
     end)
-    local isVersus = playerCount >= 2
+    -- [AI接管] 接管态视为单人：在场玩家点开始走 AI 难度面板；退出者 PlayerState 滞留也不算双人
+    local isVersus = (playerCount >= 2) and not self:_takeoverActive()
     self._modeInfo = { isVersus = isVersus, playerCount = playerCount }
+    -- [AI接管] 独立记录「本场见过两名真人」：_modeInfo.isVersus 会被接管态/晚到单人广播覆盖，
+    -- 早期退出时若退出者 PS 已移除，靠这个痕迹仍能把退出者判为对战参与者。
+    if playerCount >= 2 and not self._sessionSettled then self._everVersus = true end
     local ok, err = pcall(function()
         self:CallClientFunctionMulticast("P7_ModeInfo", isVersus and 1 or 0, playerCount)
     end)
     print("[P7][Mode][Server/GS] 广播 isVersus=" .. tostring(isVersus) ..
-        " 真人数=" .. tostring(playerCount) .. " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
+        " 真人数=" .. tostring(playerCount) .. " 接管=" .. tostring(self:_takeoverActive()) ..
+        " ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
     if not skipRetry and playerCount < 2 then
         self._modeRetry = (self._modeRetry or 0) + 1
         if self._modeRetry <= #MODE_RETRY_DELAYS then
@@ -1426,6 +1488,8 @@ end
 function ClassicGameState:P5_ReportResult(win, playerKey, final)
     print("[P5][Server/GS] ReportResult 自报win=" .. tostring(win) .. " playerKey=" .. tostring(playerKey) ..
           " final=" .. tostring(final))
+    -- [AI接管] 标记本局已进入结算：结算阶段对手退出不再启动接管 AI
+    self._sessionSettled = true
     -- [结算] 停掉服务端 AI：真人先顶出时 AI 不会自停，否则它继续推进/广播快照；
     -- 同时确保下局 StartAI 一定 new 出全新棋盘（配合 StartAI 的强制重建）。
     if self._p3Driver then
@@ -1437,6 +1501,10 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         print("[P5][Server/GS] 回合结算：跳过排行榜/引擎上报")
         return
     end
+    -- [AI接管] 整场结束回大厅：清掉本场对战痕迹，避免下一场大厅里普通退出被误判为对战参与者。
+    -- 注意只在 final=true 清；BO3 回合结算(final=false)上面已 return，痕迹要保留给下一局。
+    self._everVersus = false
+    self._startClickedKeys = nil
     -- [结算同步] 最终结算时再补发一次顶出者，覆盖 Auth_TopOut 广播丢失/早到的情况；
     -- 客户端 _settle 幂等，重复广播无副作用。输方上报时可直接用 playerKey 兜底。
     local topKey = self._topOutKey
@@ -1517,8 +1585,6 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
             -- 整场结束：清接管态/快照缓存，刷新模式为单人（客户端下次点开始走 AI 难度面板）
             self._takeover = nil
             self._lastSnapByKey = nil
-            self._snapAlive = nil
-            self._snapAliveGen = nil
             self:BroadcastModeInfo(true)
             print("[AITakeover][Server/GS] 整场结算完成，接管态已清，模式刷新为单人")
         else
@@ -1849,6 +1915,18 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
     -- [BGS] 背景图键：单人按 AI quality 映射，双人固定 Human
     local q = tonumber(quality) or 0.8
     self._bgImageKey = (q <= 0.6 and "Easy") or (q <= 0.9 and "Normal") or "Hard"
+    -- [AI接管] 接管态的 AI 由 _spawnTakeoverDriver 单独管理：这里只接收难度/技能，不重建 driver、
+    -- 也不按滞留真人数清 _aiLevelKey，避免覆盖接管 AI 的难度与快照续盘。
+    if self:_takeoverActive() then
+        if TetrisConfig.IsDifficultyKey and TetrisConfig.IsDifficultyKey(difficultyKey) then
+            self._aiLevelKey = difficultyKey
+            self._aiQuality = q
+        end
+        print("[P5][Server/GS] P5_RequestAI 接管态：仅更新难度，不重建 AI key=" ..
+            tostring(difficultyKey) .. " q=" .. tostring(q))
+        pcall(function() SkinApplyServer.Apply(self) end)
+        return
+    end
     if playerCount >= 2 then
         self._bgImageKey = "Human"
         self._aiLevelKey = nil   -- 双人绝不预填，也清掉上一局可能残留的单人难度
@@ -1879,25 +1957,12 @@ function ClassicGameState:P5_ReportSnapshot(snap)
     -- [单人初始盘面] 只有双人客户端会上报这份快照：收到即确认本局是 PVP，
     -- 清掉可能残留的单人难度 key，保证权威影子盘按空盘重建、绝不预填测试盘面。
     self._aiLevelKey = nil
-    -- [AI接管] 留底：按 senderKey 缓存最后一帧快照；接管时据此续盘，并以「10s 内有快照」判定对局进行中。
+    -- [AI接管] 留底：按 senderKey 缓存最后一帧快照，接管时据此续盘。
     -- 接管生效后不再覆盖（避免退出方迟到帧污染接管盘）。
     local senderKey = tonumber(snap.senderKey) or 0
-    if senderKey > 0 and not (self._takeover and self._takeover.active) then
+    if senderKey > 0 and not self:_takeoverActive() then
         self._lastSnapByKey = self._lastSnapByKey or {}
         self._lastSnapByKey[senderKey] = snap
-        -- 活标志 + 代号：每帧快照续一个 10s 定时器，旧定时器到期时若代号已变则不清除新标志
-        self._snapAliveGen = self._snapAliveGen or {}
-        self._snapAlive = self._snapAlive or {}
-        local g = (self._snapAliveGen[senderKey] or 0) + 1
-        self._snapAliveGen[senderKey] = g
-        self._snapAlive[senderKey] = true
-        local gsRef = self
-        local keyRef = senderKey
-        self:AddTimerOnce(TAKEOVER_SNAP_TTL, function()
-            if gsRef._snapAliveGen and gsRef._snapAliveGen[keyRef] == g then
-                gsRef._snapAlive[keyRef] = nil
-            end
-        end)
     end
     local okSend, err = pcall(function()
         self:CallClientFunctionMulticast("P5_OpponentSnapshot", snap)
@@ -1988,12 +2053,21 @@ end
 -- ===== [StartUI] 对手点开始界面按钮：客户端上报，服务端广播给其他人（客户端按 key 过滤自己）=====
 function ClassicGameState:P12_StartScreenClicked(playerKey)
     local key = tonumber(playerKey) or 0
+    -- [AI接管] 点开始即留痕：开局/押注早期 seat 未锁、押注未上报时，也能证明该玩家属于本场对战。
+    self._startClickedKeys = self._startClickedKeys or {}
+    if key > 0 then self._startClickedKeys[key] = true end
+    -- [AI接管] 新的一局开始：清掉上一局的结算/就绪标志，供退出时按正确阶段决定 AI 启动时机
+    self._sessionSettled = false
+    self._allReadyBroadcast = false
     local playerCount = 0
     pcall(function()
         local ps = Game:GetAllPlayerStates()
         if ps and ps.Num then playerCount = ps:Num() end
     end)
-    if playerCount < 2 then
+    if playerCount >= 2 then
+        -- [AI接管] 点开始时已确认有两名真人：即使 0.8s 的模式广播还没跑，也留下本场对战痕迹。
+        self._everVersus = true
+    else
         print("[StartUI][Server/GS] 单人/玩家不足，跳过等待提示广播 key=" .. tostring(key) ..
             " 真人数=" .. tostring(playerCount))
         return
@@ -2029,6 +2103,16 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
     end
 
     self._readyKeys = self._readyKeys or {}
+    -- [BO3][AI接管] 上一局 P5_ReportResult 会把 _sessionSettled 置 true； BO3 下一局不经过
+    -- P12_StartScreenClicked，必须在本 gen 第一次 ready 时恢复「新一局进行中」标记，
+    -- 否则下一局开局阶段对手退出会被误判为结算阶段退出而不启动接管 AI。
+    -- 放在 gen 校验之后、去重之前：旧 gen 的迟到 ready 不会误清结算标记；重复 ready 也不会反复清。
+    if next(self._readyKeys) == nil then
+        self._sessionSettled = false
+        self._allReadyBroadcast = false
+        print("[P7][Ready][Server] 新一局首个 ready → 清结算/AllReady标记 gen=" .. tostring(g) ..
+            " playerKey=" .. tostring(key))
+    end
     if self._readyKeys[key] then
         print("[P7][Ready][Server] 重复 ready 忽略 playerKey=" .. tostring(key) .. " gen=" .. tostring(g))
         return
@@ -2083,6 +2167,14 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
     if ok then
         self._readyGen = sendGen + 1   -- 本局就绪已完成，下一局需重新握手
         self._readyKeys = {}
+        self._allReadyBroadcast = true
+        -- [AI接管] 开局阶段退出（无快照）的接管 AI 延迟到此刻启动：AllReady 后客户端进 loading，
+        -- 约 LOADING_SEC(3s) 后开战；这里同样延后 3s，避免 AI 在技能选择期独自跑完/顶出。
+        if self:_takeoverActive() and not (self._takeover.snapReady) then
+            local gsRef = self
+            self:AddTimerOnce(3.0, function() gsRef:_spawnTakeoverDriver() end)
+            print("[AITakeover][Server/GS] AllReady → 3s 后启动接管AI（开局阶段退出）")
+        end
     end
 end
 
@@ -2128,10 +2220,17 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         if ps and ps.Num then playerCount = ps:Num() end
     end)
     local need = math.max(1, math.min(playerCount, 2))
+    -- [AI接管] 退出方不会押注且其 PlayerState 可能滞留：接管态只需在场 1 人押注即可推进
+    if self:_takeoverActive() then
+        need = 1
+        local qk = tonumber(self._takeover.quitterKey) or 0
+        if qk > 0 then self._betKeys[qk] = nil end
+    end
     local betCount = 0
     for _ in pairs(self._betKeys) do betCount = betCount + 1 end
     print("[Yazhu][Server/GS] 收到押注 playerKey=" .. tostring(key) .. " amount=" .. tostring(amt) ..
-        " 已押=" .. tostring(betCount) .. "/" .. tostring(need) .. " gen=" .. tostring(g))
+        " 已押=" .. tostring(betCount) .. "/" .. tostring(need) .. " gen=" .. tostring(g) ..
+        " 接管=" .. tostring(self:_takeoverActive()))
 
     if betCount < need then return end
 
