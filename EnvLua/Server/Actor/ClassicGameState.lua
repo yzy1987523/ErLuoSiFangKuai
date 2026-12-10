@@ -2042,6 +2042,13 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen)
         if ps and ps.Num then playerCount = ps:Num() end
     end)
     local need = math.max(1, math.min(playerCount, 2))
+    -- [AI接管] 退出方 PlayerState 可能仍在场被计数，但已不会上报 ready：接管态只需在场 1 人就绪，
+    -- 且清除其 ready 空位，避免 WaitHint 永久挂起（即便误进技能选择也能正常开局）。
+    if self._takeover and self._takeover.active then
+        need = 1
+        local qk = tonumber(self._takeover.quitterKey) or 0
+        if qk > 0 then self._readyKeys[qk] = nil end
+    end
     local readyCount = 0
     for _ in pairs(self._readyKeys) do readyCount = readyCount + 1 end
     print("[P7][Ready][Server] 收到 ready playerKey=" .. tostring(key) ..

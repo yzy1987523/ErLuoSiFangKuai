@@ -1477,6 +1477,12 @@ function TetrisClient:_endBattle(win, score, opponentScore, stats)
     local final = (self.myWins >= 2 or self.oppWins >= 2)
     local winnerIsMe = (self.myWins >= 2)   -- 最终时以此定整场胜者；回合时用本局 win
     if not final then winnerIsMe = (win == true) end
+    -- [AI接管] 对方已退出，BO3 无法继续：本局即最终局，结算面板只给「返回」。
+    -- 若仍按回合结算会进入下一局技能选择，等一个永不上报 ready 的退出方 → WaitHint 永久挂起。
+    if self._aiTakeover then
+        final = true
+        winnerIsMe = (win == true)          -- 整场胜者按本局人机胜负
+    end
     -- [BO3] 比分文本：方向【对方 ：我方】，赛制固定 BO3，按累计胜局刷新
     if self.ui and self.ui.SetMatchScore then self.ui:SetMatchScore(self.oppWins, self.myWins) end
     -- [Eco][AI] 人机最终结算的展示奖励（仅显示；真实加豆由服务端 OnAIModeReward 权威写入）。
