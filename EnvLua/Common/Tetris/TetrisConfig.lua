@@ -1213,11 +1213,11 @@ TetrisConfig.NameUI = {
 }
 
 -- ===================== 准备阶段空闲展示版（开局前置，默认显示） =====================
--- 仅作"准备阶段空闲展示"：显示 Panel + BtnClose；不再使用分页说明图。
+-- 仅作"准备阶段空闲展示"：开局到点由 TetrisClient 直接隐藏 Panel + BtnClose 并进入开始界面（不再等玩家点关闭按钮）。
 -- OpenBtn 已移至 TetrisConfig.DetailHelp（点它打开详细帮助，归 TetrisDetailHelp 配置/接管）。
 TetrisConfig.HelpUI = {
-    Panel     = ci("1_CreativeInstance_23643900490162089"),  -- 空闲展示容器
-    BtnClose  = ci("1_CreativeInstance_23643898864466685"),  -- 关闭（隐藏本界面，回到「开始游戏」界面）
+    Panel     = ci("1_CreativeInstance_23643900490162089"),  -- 空闲展示容器（自动隐藏）
+    BtnClose  = ci("1_CreativeInstance_23643898864466685"),  -- 关闭按钮（默认隐藏，保留作兜底绑定）
 }
 
 -- ===================== 详细帮助界面（由准备阶段界面的 OpenBtn 打开） =====================

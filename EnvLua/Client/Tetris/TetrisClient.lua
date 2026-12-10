@@ -797,8 +797,8 @@ function TetrisClient:Init()
 
     -- 流程按钮注册
     self:_registerFlowButtons()
-    -- 关闭按钮默认隐藏（编辑器端也把它设为默认隐藏，这里代码兜底）：
-    -- 等 OnRoundStart 再显示，避开回合启动前后引擎恢复默认可见导致准备界面重复出现。
+    -- [改为直接隐藏空闲界面] 空闲界面默认由编辑器显示，关闭按钮默认隐藏（编辑器端也设为默认隐藏，这里兜底）。
+    -- 不再等玩家点关闭：开局到点由 OnRoundStart 直接隐藏空闲界面并进入开始界面。
     local H = Config.HelpUI or {}
     print("[DIAG][HelpUI] Init 阶段 phase=" .. tostring(self.phase) ..
         " BtnClose=" .. tostring(H.BtnClose) .. " → HideForce + WidgetOpacity(0)")
@@ -824,7 +824,7 @@ function TetrisClient:Init()
                 if ok then bornKey = k end
             end
             print("[DIAG][HelpUI] PlayerBorn 触发 bornKey=" .. tostring(bornKey) ..
-                " → 重新解析本地玩家并补发关闭按钮")
+                " → 重新解析本地玩家（空闲界面已改为自动隐藏）")
             local localPs = selfRef:_resolveLocalPs()
             if localPs then
                 selfRef:_applyLocalPs(localPs, "PlayerBorn")
@@ -833,7 +833,7 @@ function TetrisClient:Init()
                 print("[DIAG][HelpUI] PlayerBorn 权威解析失败，用 @output 兜底（注意可能是对方玩家）")
                 selfRef:_applyLocalPs(bornPs, "PlayerBorn(@output兜底)")
             end
-            -- 显示不再在此触发：统一由 OnRoundStart + 1s 定时显示（PlayerBorn 实测不触发，且避免早于落位）。
+            -- 空闲界面隐藏不再在此触发：统一由 OnRoundStart 定时自动隐藏（PlayerBorn 实测不触发，且避免早于落位）。
         end, self, nil, nil)
     end)
 end
@@ -850,50 +850,54 @@ local function liveHelpWidget(cfgValue, uuidKey)
     return cfgValue   -- 现查不到再退回 Config（可能也是 nil）
 end
 
--- 显示准备界面关闭按钮（带 screen 守卫：玩家已点关闭进入后续界面后不再补发，避免游戏中误显示）。
--- [2026-11-20 双人兜底] 覆盖多种曾导致"一方显示一方不显示"的可能：
---   ① 动态重解析控件 ID（防 CreativeInstance 注入晚导致 Config 值 nil 固化）；
---   ② 校准本地玩家 ui.ps（防显示写到对方/nil 身上）；
---   ③ 三种显隐 API 全写（防单一 API 失效/编辑器默认 hidden/引擎出生重置）；
---   ④ 持续重试到玩家点关闭（覆盖引擎在出生后异步重置 CustomUI 的窗口）。
-function TetrisClient:_paintPrepareClose(tag)
+-- [改为直接隐藏空闲界面] 不再显示关闭按钮等玩家点击：到点直接隐藏空闲界面并进入开始界面。
+-- 每次都重新解析本地玩家与控件 ID（防 CreativeInstance 注入晚导致 Config 值 nil 固化），
+-- 两套显隐全写（可见性 + 透明度），并多次补发对抗引擎在玩家出生时把 CustomUI 重置回默认态。
+function TetrisClient:_paintIdleHidden(tag)
     if not self.ui then return end
-    local sc = self.ui.screen
-    if sc ~= "none" and sc ~= "prepare" then return false end
-    -- 每次都重新解析本地玩家与控件 ID，任一时刻拿到正确值就生效
     if (self.selfKey or 0) <= 0 or not self.ps then
-        self:_applyLocalPs(self:_resolveLocalPs(), "paint:" .. tostring(tag))
+        self:_applyLocalPs(self:_resolveLocalPs(), "idleHide:" .. tostring(tag))
     end
     local H = Config.HelpUI or {}
     local panel = liveHelpWidget(H.Panel, HELP_PANEL_UUID)
     local btn   = liveHelpWidget(H.BtnClose, HELP_BTNCLOSE_UUID)
-    self.ui:ShowForce(panel)
-    self.ui:Opacity(panel, 1.0)
-    -- 按钮显隐走两套：可见性开关(ShowForce→SetWidgetVisible true) + 控件整体透明度(WidgetOpacity 1.0)。
-    -- 不碰 SetWidgetInteraction：之前 ForceShowButton 写 Interaction 破坏过点击，交互态交给编辑器默认。
-    self.ui:ShowForce(btn)
-    self.ui:WidgetOpacity(btn, 1.0)
-    return true
+    -- Panel：HideForce(SetWidgetVisible false + 图片透明) + WidgetOpacity 整体透明
+    self.ui:HideForce(panel)
+    self.ui:Opacity(panel, 0.0)
+    self.ui:HideForce(btn)
+    self.ui:WidgetOpacity(btn, 0.0)
 end
 
-function TetrisClient:_showPrepareCloseBtn(tag)
+-- 自动进入开始界面（替代原「玩家点关闭按钮」的副作用）：只走一次；重复补发只重压隐藏。
+-- seat 锁延后到玩家落位后：原在点击时锁，现点击被移除，故由定时兜底（Battle 侧仍会再算一次）。
+function TetrisClient:_autoCloseIdle(tag)
     if not self.ui then return end
+    -- 每次到点都先重压隐藏（ShowStart 后 screen=start，不能因守卫跳过补隐藏）
+    self:_paintIdleHidden(tag)
     local sc = self.ui.screen
     if sc ~= "none" and sc ~= "prepare" then
-        print("[DIAG][HelpUI] _showPrepareCloseBtn(" .. tostring(tag) .. ") 跳过 screen=" .. tostring(sc))
+        print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") 跳过进入开始界面 screen=" .. tostring(sc))
         return
     end
-    print("[DIAG][HelpUI] _showPrepareCloseBtn(" .. tostring(tag) ..
-        ") → 显示准备界面 Panel + BtnClose screen=" .. tostring(sc))
-    -- [止损] 去掉之前的 0.5s 持续重试：高频重写 SetWidgetInteraction/SetWidgetOpacity 破坏了点击交互，
-    -- 导致双方都点不动。改为只写一次 + 一次 0.25s 补写（对齐 ShowStart 的防异步带出套路）。
-    self:_paintPrepareClose(tag)
+    if self._idleAutoClosed then return end
+    self._idleAutoClosed = true
+    print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") → 直接隐藏空闲界面并进入开始界面")
+    local dynamic = self.startPanel and self.startPanel:HasDynamicPanel()
+    self.ui.startPanelDynamic = dynamic
+    self.ui:OnPrepareClosed()   -- ShowStart：内部再隐藏一次 HelpUI 并显示开始界面 + 起 BGM
+    if self.startPanel then self.startPanel:Show() end
+    -- [P7 时序] 玩家出生比 OnRoundStart 晚约 5s，此刻锁 seat 会读到过渡站位；延后 6s 再锁。
     local selfRef = self
-    self.host:AddTimerOnce(0.25, function()
-        if not selfRef.ui then return end
-        local sc2 = selfRef.ui.screen
-        if sc2 ~= "none" and sc2 ~= "prepare" then return end
-        selfRef:_paintPrepareClose("补写0.25s")
+    self.host:AddTimerOnce(6.0, function()
+        pcall(function()
+            local gs = Game:GetGameState()
+            if gs then
+                gs:CallServerFunction("P7_LockBoardSeats")
+                print("[P7][Client] 直接隐藏空闲界面 → 延后 6s 上报 P7_LockBoardSeats（锁定 seat）")
+            end
+        end)
+        -- 出生期引擎可能把 Panel 重置回默认可见，落位后再压一次隐藏
+        selfRef:_paintIdleHidden("落位补隐藏6s")
     end)
 end
 
@@ -941,21 +945,9 @@ function TetrisClient:_registerFlowButtons()
         self._flowButtons[#self._flowButtons + 1] = id
     end
 
-    bind(H.BtnClose, function()
-        local dynamic = self.startPanel and self.startPanel:HasDynamicPanel()
-        self.ui.startPanelDynamic = dynamic
-        self.ui:OnPrepareClosed()   -- 进入开始界面（BGM 由 ShowStart 内部的 onStartScreen 回调起播）
-        if self.startPanel then self.startPanel:Show() end
-        -- 【时序修复】关闭空闲界面时玩家已入场、随机出生点站位稳定：通知服务端此刻才锁定「玩家↔seat」映射。
-        -- 替代原 BeginPlay+2s 的过渡站位判定，避免偶发把两位玩家的盘面/控制权判反。
-        pcall(function()
-            local gs = Game:GetGameState()
-            if gs then
-                gs:CallServerFunction("P7_LockBoardSeats")
-                print("[P7][Client] 关闭空闲界面 → 上报 P7_LockBoardSeats（锁定 seat）")
-            end
-        end)
-    end)
+    -- [改为直接隐藏空闲界面] 关闭按钮已默认隐藏、不再作为入口；保留绑定仅作兜底，
+    -- 万一被点击也走 _autoCloseIdle 的幂等路径，避免重复进入开始界面/重复锁 seat。
+    bind(H.BtnClose, function() self:_autoCloseIdle("click兜底") end)
     bind(U.BtnSkin, function() self:_openSkinPanel() end)   -- [SkinPanel] 装扮面板（动态加载 UMG）
     bind(D.OpenBtn, function()
         if self.helpPanel and self.helpPanel:HasDynamicPanel() then
@@ -1597,32 +1589,28 @@ function TetrisClient:OnRoundStart()
     print("[DIAG][HelpUI] OnRoundStart phase=" .. tostring(self.phase) ..
         " BtnClose=" .. tostring(H.BtnClose))
     if self.phase == "init" then
-        -- [双人兜底] 重置持续重试标志，保证重开一局后关闭键补写循环能重新启动
-        self._closeBtnRetry = false
-        -- [双人修复] 显示前再校准一次本地玩家：Init 早期取不到、PlayerBorn 又晚于此时，这是最后兜底。
+        -- [双人修复] 校准本地玩家：Init 早期取不到、PlayerBorn 又晚于此时，这是最后兜底。
         if not self.ps or (self.selfKey or 0) <= 0 then
             self:_applyLocalPs(self:_resolveLocalPs(), "OnRoundStart")
         end
         self.ui:InitializeAll()   -- 控件已在场：补齐初始显隐/标志/排行榜文本/声音交互
         self:_requestSettings(6)  -- [P9] 补发读档请求（Init 时服务端白名单可能尚未注册）
         self:_requestModeInfo(6)  -- [P7] 补发模式请求（服务端白名单可能晚于 Init 注册）
-        -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（供存档流程语义用）。
-        -- 关闭键显示统一由 OnRoundStart + 1s 定时触发，不受存档标志影响。
+        -- [P9] 存档回传兜底标记：6s 无响应则记 _settingsLoaded=true（仅供存档流程语义用，空闲界面隐藏不依赖它）。
         self.host:AddTimerOnce(6.0, function()
             if not self._settingsLoaded then
-                print("[P9][Client] 存档回传超时，标记已加载（关闭键不受影响）")
+                print("[P9][Client] 存档回传超时，标记已加载（空闲界面已自动隐藏，不受影响）")
                 self._settingsLoaded = true
             end
         end)
-        -- 【2026-11-29 固定延迟 1 秒起显示 + 保底补发】不早于 1s（避免早于玩家落位），
-        -- 后续几次补发对抗「引擎在玩家出生时把 CustomUI 重置回隐藏」；全走 screen 守卫，玩家一点关闭即停。
-        local closeDelays = { 1.0, 1.6, 2.4, 3.5, 5.0 }
-        for _, d in ipairs(closeDelays) do
+        -- 【改为直接隐藏空闲界面】不早于 1s（避免早于玩家落位/出生重置 CustomUI）；
+        -- 首次到点隐藏空闲界面并进入开始界面，后续几次补发只重压隐藏，对抗引擎出生时把 Panel 恢复默认可见。
+        local idleHideDelays = { 1.0, 1.6, 2.4, 3.5, 5.0 }
+        for _, d in ipairs(idleHideDelays) do
             self.host:AddTimerOnce(d, function()
-                self:_showPrepareCloseBtn("delay" .. tostring(d))
+                self:_autoCloseIdle("delay" .. tostring(d))
             end)
         end
-        -- 玩家点关闭按钮 → OnPrepareClosed → ShowStart 隐藏 HelpUI 并显示开始界面。
         self.phase = "prepare"
     end
 end
