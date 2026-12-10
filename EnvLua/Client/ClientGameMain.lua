@@ -7,7 +7,6 @@ function ClientGameMain:ctor()
     print("[ClientGameMain]ctor")
 end
 
---- OnStart: Primary game main start callback. Called from host bridge _OnStart after the default game-process listener is registered.
 -- 延迟 require TetrisClient（加载期 require 会因 WoWClass 未注入 / Core 内部模块白名单报错）
 local TetrisClient = nil
 local function GetTetrisClient()
@@ -36,31 +35,36 @@ local function SetCameraInputLocked(locked)
     return okCall and accepted == true
 end
 
+--- OnStart: 引擎加载期回调。OnStart / OnGameStart 存在引擎自带的时机问题（GameState、玩家、
+-- UI 控件等可能尚未就绪），不作为游戏入口；真正入口统一放到 OnRoundStart。
 function ClientGameMain:OnStart()
-    print("[ClientGameMain]OnStart")
-    -- 构建版本确认：由 wow-sync.ps1 每次 push/sync 自增，用来确认当前跑的是否为最新上传版本
-    local okVer, ver = pcall(function() return require("EnvLua.Common.BuildVersion") end)
-    print("[BuildVersion] Client = " .. tostring(okVer and ver or ("读取失败:" .. tostring(ver))))
-    -- 整个游戏进程禁用转镜头：从开始界面起锁定，进程结束前再解锁
-    SetCameraInputLocked(true)
-    -- 创建客户端总控（准备界面流程 + UI + 音效；对局交给 Battle）
-    local ok, err = pcall(function()
-        local Client = GetTetrisClient()
-        self.client = Client:new(self)
-        self.client:Init()
-    end)
-    if not ok then print("[ClientGameMain] 创建 TetrisClient 失败: " .. tostring(err)) end
+    print("[ClientGameMain]OnStart (跳过：入口在 OnRoundStart)")
 end
 
 --- OnGameStart: Callback when game process enters start.
 function ClientGameMain:OnGameStart()
-    print("[ClientGameMain]OnGameStart")
+    print("[ClientGameMain]OnGameStart (跳过：入口在 OnRoundStart)")
 end
 
---- OnRoundStart: Callback when a round starts.
+--- OnRoundStart: 真正的游戏入口。
 ---@param Round number Current round index.
 function ClientGameMain:OnRoundStart(Round)
     print("[ClientGameMain]OnRoundStart", Round)
+    -- 构建版本确认：由 wow-sync.ps1 每次 push/sync 自增，用来确认当前跑的是否为最新上传版本
+    local okVer, ver = pcall(function() return require("EnvLua.Common.BuildVersion") end)
+    print("[BuildVersion] Client = " .. tostring(okVer and ver or ("读取失败:" .. tostring(ver))))
+    -- 游戏入口一次性初始化：锁镜头 + 创建客户端总控（准备界面流程 + UI + 音效；对局交给 Battle）。
+    -- OnRoundStart 可能被多次回调，用 self.client 守卫避免重复 new/Init。
+    if not self.client then
+        -- 整个游戏进程禁用转镜头：从开始界面起锁定，进程结束前再解锁
+        SetCameraInputLocked(true)
+        local ok, err = pcall(function()
+            local Client = GetTetrisClient()
+            self.client = Client:new(self)
+            self.client:Init()
+        end)
+        if not ok then print("[ClientGameMain] 创建 TetrisClient 失败: " .. tostring(err)) end
+    end
     -- 转发给总控：显示准备界面（点开始→难度→技能→Loading→Battle 双盘对战）
     if self.client then pcall(function() self.client:OnRoundStart() end) end
 end
