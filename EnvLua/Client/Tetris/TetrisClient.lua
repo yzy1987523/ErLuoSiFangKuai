@@ -1652,6 +1652,16 @@ function TetrisClient:OnDualAIAllReady(targetKey, gen, len, queueStr)
     self:_enterLoading("dual")
 end
 
+-- [P5][回归修复] 排行榜数据落地统一入口：大厅（Battle.Current=nil）与对战中都走这里。
+-- 原实现只在 battle.onLeaderboard 里写面板，而排行榜入口在开始界面，回包常因无 Battle 实例被丢弃。
+function TetrisClient:ApplyLeaderboard(list, beanList)
+    self._lastLeaderboard = list
+    self._lastBeanLeaderboard = beanList
+    local dynamic = self.rankPanel and self.rankPanel:HasDynamicPanel()
+    if self.ui then self.ui:FillLeaderboard(list, dynamic) end
+    if self.rankPanel then self.rankPanel:SetEntries(list, beanList) end
+end
+
 function TetrisClient:_startBattle()
     -- 新架构：对局本体交给 Battle（双盘渲染+输入+模式判断+结算上报）。
     -- 这里只负责 UI 流程切换 + 通过回调把 HUD/结算/排行榜接回 TetrisClient。
@@ -1695,13 +1705,9 @@ function TetrisClient:_startBattle()
                 end
             end
         end
-        -- 回调：排行榜数据 → 填表（动态面板与旧预置面板各写各的）
+        -- 回调：排行榜数据 → 填表（统一走 ApplyLeaderboard，与大厅回包同一条落地路径）
         self.battle.onLeaderboard = function(list, beanList)
-            selfRef._lastLeaderboard = list
-            selfRef._lastBeanLeaderboard = beanList
-            local dynamic = selfRef.rankPanel and selfRef.rankPanel:HasDynamicPanel()
-            if selfRef.ui then selfRef.ui:FillLeaderboard(list, dynamic) end
-            if selfRef.rankPanel then selfRef.rankPanel:SetEntries(list, beanList) end
+            selfRef:ApplyLeaderboard(list, beanList)
         end
         -- 回调：玩家名字 + 头像序号 → 写对局 HUD（并缓存名字供结算拼整句用）
         self.battle.onPlayerInfo = function(myName, oppName, myAvatar, oppAvatar, oppKey, oppAvatarKey)

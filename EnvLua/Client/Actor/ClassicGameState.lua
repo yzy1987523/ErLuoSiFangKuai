@@ -263,6 +263,13 @@ end
 function ClassicGameState:P5_LeaderboardData(list, beanList)
     print("[P5][Client/GS] 排行榜数据收到 胜场=" .. tostring(type(list) == "table" and #list or 0) ..
           " 豆数=" .. tostring(type(beanList) == "table" and #beanList or 0))
+    -- [P5][回归修复] 必须先把数据落到 TetrisClient 实例：排行榜入口在开始界面，
+    -- 此时 Battle.Current 尚未创建，旧实现只转发 Battle 会让回包无人接收、面板一直空白。
+    -- 对战中两条路径都会写（幂等），Battle 侧缓存仍保留给既有逻辑使用。
+    local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+    if okC and Client.Current and Client.Current.ApplyLeaderboard then
+        pcall(Client.Current.ApplyLeaderboard, Client.Current, list, beanList)
+    end
     -- 转给 Battle（本地仅作展示缓存，不写存档）
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
     if okBT and Battle.Current and Battle.Current.OnLeaderboard then
