@@ -1678,6 +1678,20 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         if not dualFinal then
             d.readyKeys = d.readyKeys or {}
             d.readyKeys[key] = nil
+            -- [跨局修复] 中间回合必须清掉该玩家的旧 AI Driver：
+            -- 旧实现只清 readyKeys，_spawnDualAIDriver 又因 running=true 跳过重建，
+            -- 下一局对手盘继续收上一局残盘快照 → 表现为「新回合盘面没初始化」。
+            -- 这里不走 Driver:Stop()（它会补发 over 快照污染新局），直接停推进并移除实例。
+            local oldDrv = self._dualAIDrivers and self._dualAIDrivers[key]
+            if oldDrv then
+                oldDrv.running = false
+                if oldDrv._timer then
+                    pcall(function() self:RemoveTimer(oldDrv._timer) end)
+                    oldDrv._timer = nil
+                end
+                self._dualAIDrivers[key] = nil
+                print("[DualAI][Server/GS] 中间回合已清旧 Driver key=" .. tostring(key))
+            end
         end
         if dualFinal and not d.settled[key] then
             d.settled[key] = true

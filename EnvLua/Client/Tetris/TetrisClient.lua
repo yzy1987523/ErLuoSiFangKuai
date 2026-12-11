@@ -85,6 +85,9 @@ function TetrisClient:new(host)
     o._flowButtons = {}
     o._readyGen = 0             -- 双方就绪代号（与服务端握手，跨局递增）
     o._allReadyHandled = false  -- 本局是否已处理 AllReady（幂等，防补发重复进 loading）
+    o._pendingAllReadyGen = nil -- [跨局修复] 早于技能选择到达的 AllReady 代号，选完技能后再消费
+    o._dualAllReadyGen = nil    -- [跨局修复] DualAI 定向 AllReady 代号，拒绝上一局的迟到广播
+    o._battles = {}             -- [跨局修复] 所有存活 Battle 实例；重开时必须全部 Stop（不能只停 self.battle）
     o._betGen = 0               -- [Yazhu] 押注代号（与服务端握手，独立于 ready gen）
     o._betHandled = false       -- [Yazhu] 本局是否已处理 BetDone（幂等）
     o.betAmount = 0             -- [Yazhu] 双方取小后的最终押注额（双方 BetDone 后同步）
@@ -105,6 +108,27 @@ function TetrisClient:new(host)
     o._soundSnapshot = nil      -- [P9] 打开声音界面时的音量快照
     TetrisClient.Current = o
     return o
+end
+
+-- [跨局修复] 统一停止本场所有 Battle 实例。
+-- 旧实现只 Stop self.battle：迟到 AllReady 造成 _startBattle 重入时，旧实例（含 renderer/方块 Actor）
+-- 仍在运行，新盘叠在旧盘上，表现为「盘面没初始化」。这里按实例列表全部收掉。
+function TetrisClient:_stopAllBattles(tag)
+    local list = self._battles or {}
+    local n = 0
+    for i = #list, 1, -1 do
+        local b = list[i]
+        if b then
+            n = n + 1
+            pcall(function() b:Stop() end)
+        end
+        list[i] = nil
+    end
+    self.battle = nil
+    if Battle and Battle.Current then Battle.Current = nil end
+    if n > 0 then
+        print("[Battle][Cleanup] tag=" .. tostring(tag) .. " 已停 battle 数=" .. tostring(n))
+    end
 end
 
 -- ===== [P7 模式分流] 服务端权威单/双人信息 =====
@@ -233,7 +257,7 @@ function TetrisClient:_enterDualAIBet()
 end
 
 function TetrisClient:_backToStartForDualAI()
-    if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
+    self:_stopAllBattles("dual-back")
     if self.yazhuPanel then self.yazhuPanel:Hide() end
     if self.skillSelectPanel then self.skillSelectPanel:Hide() end
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
@@ -1225,6 +1249,12 @@ local function showSingleStartFlow(self)
 end
 
 function TetrisClient:_onStartGame()
+    -- [跨局修复] 从开始界面开新的一场：先清掉上一场残留的 battle/广播缓存/接管标记。
+    self:_stopAllBattles("start-game")
+    self._pendingAllReadyGen = nil
+    self._dualAllReadyGen = nil
+    self._aiTakeover = nil
+    TetrisClient.PendingAITakeover = nil
     if self._dualAI then
         -- [DualAI] 分拆后双方已无交集：点开始只进入自己的押注界面，不再向对方广播等待提示。
         print("[DualAI][Client] 分拆态点开始 → 进入自己的押注界面")
@@ -1458,6 +1488,14 @@ function TetrisClient:_onSkillSlot(index)
     -- 广播 P7_AllReady，两端一起进 loading。单人 AI 视为恒就绪，仍走同一条双方就绪流程。
     self.phase = "ready"
     self:_reportPlayerReady()
+    -- [跨局修复] 若 AllReady 早于本方技能选择到达，当时被缓存；此刻已 ready，补消费一次。
+    -- 不缓存会卡住等待；直接消费而不加 phase/gen 门禁会让迟到旧广播在对局中途弹 loading。
+    local pending = self._pendingAllReadyGen
+    self._pendingAllReadyGen = nil
+    if pending ~= nil then
+        print("[P7][Ready][Client] 消费技能选择前缓存的 AllReady gen=" .. tostring(pending))
+        self:OnAllReady(pending)
+    end
 end
 
 -- ===== [StartUI] 点开始界面按钮 → 服务端广播给对手显示「对方正在等待开始」=====
@@ -1586,12 +1624,35 @@ end
 -- [P7 双方就绪] 服务端广播全员就绪：隐藏等待提示/技能面板 → 进 loading → LOADING_SEC 秒后一起开局。
 -- 幂等：服务端为补发漏收者可能多次广播，本方只处理一次。
 function TetrisClient:OnAllReady(gen)
+    local g = tonumber(gen) or 0
+    -- [跨局修复] 旧 gen 的迟到广播必须丢弃，否则会把上一局的 loading 带进当前对局。
+    if g < (self._readyGen or 0) then
+        print("[P7][Ready][Client] 旧 gen AllReady 忽略 arrival=" .. tostring(g) ..
+              " expected=" .. tostring(self._readyGen))
+        return
+    end
+    -- [跨局修复] 只允许 ready 阶段进 loading；技能选择/对局/结算阶段的广播先缓存或直接忽略。
+    -- 早到（技能选择阶段）缓存到 _onSkillSlot 里本方 ready 后再消费，避免双方握手卡死。
+    if self.phase ~= "ready" then
+        -- 只缓存「技能选择/押注」这种尚未 ready 但本局仍在进行中的早到广播；
+        -- 对局中/结算/大厅/已 loading 的迟到广播一律丢弃，绝不能留到下一局误触发。
+        if self.phase == "battle" or self.phase == "settle" or self.phase == "loading"
+            or self.phase == "over" or self.phase == "prepare" then
+            print("[P7][Ready][Client] 对局中/非本局 AllReady 丢弃 phase=" .. tostring(self.phase) ..
+                  " gen=" .. tostring(g))
+            return
+        end
+        self._pendingAllReadyGen = g
+        print("[P7][Ready][Client] 技能选择阶段早到 AllReady 已缓存 phase=" .. tostring(self.phase) ..
+              " gen=" .. tostring(g))
+        return
+    end
     if self._allReadyHandled then
         print("[P7][Ready][Client] AllReady 重复广播，幂等跳过 gen=" .. tostring(gen))
         return
     end
     self._allReadyHandled = true
-    self._readyGen = (tonumber(gen) or 0) + 1   -- 推进代号，供下一局握手
+    self._readyGen = g + 1   -- 推进代号，供下一局握手
     -- [PieceQueue] 本局 gen 队列缺失（漏收广播）→ 请求服务端补发，loading 3s 内可达；
     -- 仍未到则建板时回退本地随机，不阻塞开局。
     if not self.pieceQueue or self._pieceQueueGen ~= tonumber(gen) then
@@ -1619,6 +1680,20 @@ function TetrisClient:OnDualAIAllReady(targetKey, gen, len, queueStr)
         if myKey > 0 then self.selfKey = myKey end
     end
     if tk ~= myKey then return end
+    -- [跨局修复] 定向 AllReady 也只允许 ready 阶段进 loading；旧 gen 直接丢弃。
+    -- 分拆态已有 5s 本地兜底进 loading，这里忽略迟到广播不会卡死。
+    local dg = tonumber(gen) or 0
+    if self._dualAllReadyGen and dg < self._dualAllReadyGen then
+        print("[DualAI][Client] 旧定向 AllReady 忽略 gen=" .. tostring(dg) ..
+              " last=" .. tostring(self._dualAllReadyGen))
+        return
+    end
+    if self.phase ~= "ready" then
+        print("[DualAI][Client] 非 ready 阶段忽略定向 AllReady phase=" .. tostring(self.phase) ..
+              " gen=" .. tostring(dg))
+        return
+    end
+    self._dualAllReadyGen = dg
     if self._allReadyHandled then
         print("[DualAI][Client] 定向 AllReady 重复，幂等跳过 targetKey=" .. tostring(tk))
         return
@@ -1663,6 +1738,13 @@ function TetrisClient:ApplyLeaderboard(list, beanList)
 end
 
 function TetrisClient:_startBattle()
+    -- [跨局修复] 只接受 loading 阶段触发：迟到/重复的 3s 定时器不能在对局中再开一局。
+    if self.phase ~= "loading" then
+        print("[TetrisClient] _startBattle 忽略：phase=" .. tostring(self.phase))
+        return
+    end
+    -- [跨局修复] 开新盘前清掉所有残留 battle（含 renderer/方块 Actor），杜绝新旧盘叠加。
+    self:_stopAllBattles("start-battle")
     -- 新架构：对局本体交给 Battle（双盘渲染+输入+模式判断+结算上报）。
     -- 这里只负责 UI 流程切换 + 通过回调把 HUD/结算/排行榜接回 TetrisClient。
     local selfRef = self
@@ -1675,6 +1757,7 @@ function TetrisClient:_startBattle()
 
     local ok, err = pcall(function()
         self.battle = Battle:new(self.host)
+        self._battles[#self._battles + 1] = self.battle
         -- [结算同步] 注入权威本地玩家 key：顶出广播据此过滤自己（Battle:Start 内也会自行校准）
         if self.selfKey and self.selfKey ~= 0 then self.battle.selfKey = self.selfKey end
         -- [PieceQueue] 注入统一下发序列（可能早于实例创建而缓存到模块表）
@@ -1892,8 +1975,8 @@ function TetrisClient:_onNextRound()
     self._opponentQuitFrozen = false -- [QuitPanel] 新一局重置冻结标记
     self._aiTakeover = nil          -- [AI接管] 新一局重置接管标记
     self._readyGen = (self._readyGen or 0)          -- 代号沿用递增，由 OnAllReady 推进，不重置
-    if self.battle then pcall(function() self.battle:Stop() end) end
-    self.battle = nil                -- 上一局 battle 已结算停盘，丢弃引用
+    self._pendingAllReadyGen = nil   -- [跨局修复] 丢掉上一局缓存的 AllReady
+    self:_stopAllBattles("next-round")  -- 连同可能的孤儿 battle 一起停（不能只停 self.battle）
     self.phase = "select"            -- 先离开 settle，避免旧结算 ExitBtn 误触
     -- [midpanel] 重开/重进技能选择时显示遮挡图；下一局 ShowLoading 会 HideForce 隐藏
     if self.ui and self.ui.ShowForce then self.ui:ShowForce(Config.PreStartCover) end
@@ -1902,7 +1985,19 @@ end
 
 -- [BO3] 最终结算按钮「返回」：回开始界面 + 清零临时胜局/押注。
 function TetrisClient:_onFinalBack()
-    if self.phase ~= "settle" then return end
+    -- [跨局修复] 结算面板 result 非最终局时，「返回」回调一律转下一局，
+    -- 避免最终局标记串到本局导致 BO3 被清零、误回开始界面。
+    local res = self.jiesuanPanel and self.jiesuanPanel.result
+    if not (res and res.final == true) then
+        print("[BO3][Client] onBack 但本局非最终结算 → 转下一局")
+        self:_onNextRound()
+        return
+    end
+    local settleVisible = self.jiesuanPanel and self.jiesuanPanel.visible
+    if self.phase ~= "settle" and not (self.phase == "over" and settleVisible) then
+        print("[BO3][Client] onFinalBack 门禁拦截 phase=" .. tostring(self.phase))
+        return
+    end
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
     self.myWins, self.oppWins = 0, 0
     self.betAmount = 0
@@ -1910,7 +2005,11 @@ function TetrisClient:_onFinalBack()
 end
 
 function TetrisClient:_onSettleExit()
-    if self.phase ~= "settle" then return end
+    local settleVisible = self.jiesuanPanel and self.jiesuanPanel.visible
+    if self.phase ~= "settle" and not (self.phase == "over" and settleVisible) then
+        print("[BO3][Client] onSettleExit 门禁拦截 phase=" .. tostring(self.phase))
+        return
+    end
     -- [AI接管] 接管局回大厅：强制缓存模式为单人，确保下次点开始走 AI 难度面板（不依赖人数广播时序）
     local wasTakeover = (self._aiTakeover ~= nil)
     if wasTakeover then
@@ -1919,7 +2018,7 @@ function TetrisClient:_onSettleExit()
         print("[AITakeover][Client] 回大厅 → 强制单人模式，下次点开始走 AI 难度面板")
     end
     -- 对局清理（服务端胜负上报已由 _endBattle 完成）
-    if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
+    self:_stopAllBattles("settle-exit")
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
     -- [BO3] 回开始界面清零临时胜局/押注 + 比分文本复位 0   ：   0
     self.myWins, self.oppWins = 0, 0
@@ -1977,7 +2076,7 @@ function TetrisClient:OnRoundEnd()
     -- 兜底停表：即使未走 _endBattle（强制结束/断线）也不留呼吸定时器。
     if self.ui and self.ui.StopReadyBreath then pcall(function() self.ui:StopReadyBreath() end) end
     self:_flushSkinSave()
-    if self.battle then pcall(function() self.battle:Stop() end); self.battle = nil end
+    self:_stopAllBattles("round-end")
     if self.audio then self.audio:StopBGM() end
 end
 
