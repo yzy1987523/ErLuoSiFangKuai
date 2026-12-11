@@ -36,6 +36,7 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 
 | API | 状态 | 说明 |
 | --- | --- | --- |
+| CustomUIAPI.Set* 写控件第2参（客户端） | ✅ 2026-12 甲方实跑验证 | 客户端运行时要求**数字 InstanceID**（`CreativeInstance[key]`）；传 UUID 字符串会抛 `bad argument #1 (number expected, got string)`，即使 LuaHint 注解写 string。`ClientUI.lua` 的 writeWidget 已改为只传数字；UUID key/数字字符串先经 `CreativeInstance[key]`/`tonumber` 规整。 |
 | CustomUIClicked (=120000) | ⚠️ 声明已确认，行为待实跑 | CustomUI 按钮**短按/点击**事件。`@listen InstanceID`（按控件 UUID 过滤），`@output` = 点击者 PlayerState。左右/下键短按在此派发（OnBtnLeft/Right/Down）。 |
 | CustomUILongPressed (=120001) | ⚠️ 声明已确认，行为待实跑 | CustomUI 按钮**长按开始**事件。输出同上为 PlayerState。左右键长按 → StartMoveRepeat（DAS/ARR 连发）；下键长按 → StartSoftDrop（软降连发）。 |
 | CustomUILongPressReleased (=120002) | ⚠️ 声明已确认，行为待实跑 | CustomUI 按钮**长按抬起**事件。输出 PlayerState。左右/下键抬起 → StopMoveRepeat / StopSoftDrop 停止连发。 |

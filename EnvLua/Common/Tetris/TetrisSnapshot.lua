@@ -7,27 +7,35 @@ local Board = require("EnvLua.Common.Tetris.TetrisBoard")
 
 -- 从真实 Board 实例构造快照 table。
 -- grid 用扁平字符串编码：每格 1 字符（空='.'，色 1..8 用字符 '1'..'8'，道具格用其 item 值字符）。
+-- [压缩] 行尾的 '.' 省略；全空行写成单个 '.'。空盘 20x10 从 219 字节降到 39 字节。
+-- ApplyToBoard/ToRenderState 解析时超出行长的列一律当空格，故解析端无需改动。
 -- 之所以不用嵌套 table，是为规避 RPC 对深层 table 的未知限制；扁平字符串最稳。
 function TetrisSnapshot.Capture(board, meta)
     local rows, cols = board.rows, board.cols
     local lines = {}
     for r = 1, rows do
         local buf = {}
+        local lastFilled = 0
         for c = 1, cols do
             local cell = board.grid[r] and board.grid[r][c]
+            local ch = "."
             if not cell then
-                buf[#buf + 1] = "."
+                ch = "."
             elseif type(cell) == "number" then
-                buf[#buf + 1] = tostring(cell)
+                ch = tostring(cell)
             elseif type(cell) == "table" then
                 -- { color=..., item=... }：优先用 item（道具块），否则 color
                 local v = cell.item or cell.color or 0
-                buf[#buf + 1] = string.char(48 + (v % 10))  -- 0->'0' 9->'9'
-            else
-                buf[#buf + 1] = "."
+                ch = string.char(48 + (v % 10))  -- 0->'0' 9->'9'
             end
+            buf[c] = ch
+            if ch ~= "." then lastFilled = c end
         end
-        lines[#lines + 1] = table.concat(buf)
+        if lastFilled == 0 then
+            lines[#lines + 1] = "."
+        else
+            lines[#lines + 1] = table.concat(buf, "", 1, lastFilled)
+        end
     end
     local a = board:getActive()
     return {
@@ -46,6 +54,42 @@ function TetrisSnapshot.Capture(board, meta)
         tag = meta and meta.tag or "",            -- 发送方标识（AI/对手）
         senderKey = meta and meta.senderKey or 0, -- P5-5b 双人快照：发送者 playerKey，客户端据此过滤自己
     }
+end
+
+-- [去重] 快照的画面签名：把「渲染结果相关」字段拼成紧凑字符串，用于判断两份快照画面是否相同。
+-- 只包含影响对手盘画面的字段（grid/活动块/分数/行数/等级/over），不含 tag/senderKey 等传输元数据。
+-- 任意一项变化 → 签名变化 → 立即下发；完全相同 → 可被节流层跳过（由 1s 心跳补发兜底）。
+function TetrisSnapshot.Signature(snap)
+    if type(snap) ~= "table" then return "" end
+    local parts = {
+        tostring(snap.grid or ""),
+        "|", tostring(snap.score or 0), ",", tostring(snap.lines or 0),
+        ",", tostring(snap.level or 1), ",", snap.over and "1" or "0",
+    }
+    local a = snap.active
+    if a then
+        parts[#parts + 1] = "|a" .. tostring(a.type) .. "," .. tostring(a.rot) ..
+            "," .. tostring(a.x) .. "," .. tostring(a.y)
+    else
+        parts[#parts + 1] = "|a-"
+    end
+    local cells = snap.activeCells
+    if type(cells) == "table" then
+        local cellBuf = {}
+        for i = 1, #cells do
+            local c = cells[i]
+            if type(c) == "table" then
+                cellBuf[i] = tostring(c.row or c[1]) .. "," .. tostring(c.col or c[2]) ..
+                    "," .. tostring(c.colorType or c[3])
+            else
+                cellBuf[i] = tostring(c)
+            end
+        end
+        parts[#parts + 1] = "|c" .. table.concat(cellBuf, ";")
+    else
+        parts[#parts + 1] = "|c-"
+    end
+    return table.concat(parts)
 end
 
 -- 从快照 table 还原可读信息（P2 只做校验打印，P4 接 Renderer）。

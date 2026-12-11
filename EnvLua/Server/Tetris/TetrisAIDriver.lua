@@ -55,6 +55,12 @@ function TetrisAIDriver:new(host, opts)
         end
     end
     o.snapshotEvery = opts.snapshotEvery or 3 -- 每 N 步广播一次快照
+    -- [快照节流] 以「累计步长时间」为时钟：相同画面不重复发；最快 0.1s 一条；
+    -- 首份/over/带消行行号立即发；静止每 1s 补发一次，保证客户端 Battle 就绪后能拿到画面。
+    o._snapElapsed = 0
+    o._snapLastSig = nil
+    o._snapLastAt = nil
+    o._snapLastOver = false
     o.board = nil
     o.running = false
     o.stepCount = 0
@@ -102,6 +108,10 @@ function TetrisAIDriver:Start()
     self.board.isAI = true
     self.running = true
     self.stepCount = 0
+    self._snapElapsed = 0
+    self._snapLastSig = nil
+    self._snapLastAt = nil
+    self._snapLastOver = false
     self._prevRotateLockActive = nil   -- [SK01] 重开时重置锁定边沿基准
     print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag) ..
         " pieceQueue=" .. tostring(self.pieceQueue and #self.pieceQueue or 0))
@@ -110,6 +120,14 @@ end
 
 function TetrisAIDriver:Stop()
     self.running = false
+    -- [终局兜底] 停驱动前补发最后一份画面：over/终局可能被节流挡在 0.1s 窗口内，
+    -- 这里强制发一次，保证客户端拿到终局帧用于结算/定格。
+    if self.board then
+        local okFinal, errFinal = pcall(function() self:_broadcastSnapshot(true) end)
+        if not okFinal then
+            print("[P3][AIDriver] 终局快照补发失败: " .. tostring(errFinal))
+        end
+    end
     print("[P3][AIDriver] Stop")
 end
 
@@ -301,6 +319,8 @@ function TetrisAIDriver:_step()
     if not self.running then return end
     local b = self.board
     if not b then self:_schedule(); return end
+    -- [快照节流] 累计步长作为发送时钟（与动画/落石同基准，不依赖引擎时钟 API）
+    self._snapElapsed = (self._snapElapsed or 0) + self.interval
 
     -- [落石] AI 盘被真人扔落石后，fallingStone 期间只驱动石头下落，禁止普通方块 spawn/重力。
     -- [节奏] 按 FallingStoneInterval（默认0.25s）累计时间才下落一格，与真人盘 ClientGame:_scheduleRockfall 一致，
@@ -449,10 +469,30 @@ function TetrisAIDriver:_flushOutgoingToHuman(b)
     end
 end
 
-function TetrisAIDriver:_broadcastSnapshot()
+-- [节流规则] 画面没变就不发；两次发送至少间隔 0.1s（累计步长口径）；
+-- 首份、over（客户端靠它结算）、带消行行号、Stop 终局补发立即走；静止期间每 1s 补发一次。
+-- 跳过中间帧不影响表现：客户端渲染器按收到的状态重绘，终局帧由 over/Stop 兜底。
+function TetrisAIDriver:_broadcastSnapshot(forceSend)
     local snap = Snapshot.Capture(self.board, { tag = self.tag })
+    local sig = Snapshot.Signature(snap)
+    local now = self._snapElapsed or 0
+    local lastAt = self._snapLastAt
+    local elapsedSince = lastAt and (now - lastAt) or math.huge
+    local hasFxRows = self._fxRows ~= nil
+
+    local mustSend = forceSend or self._snapLastSig == nil or snap.over or hasFxRows
+    if not mustSend then
+        if sig == self._snapLastSig then
+            -- 画面没变：静止满 1s 补发，防止客户端 Battle 尚未就绪时丢掉这一份
+            if elapsedSince < 1.0 then return end
+        elseif elapsedSince < 0.1 then
+            -- 画面变了但距上次不足 0.1s：本帧跳过，下一次 tick 再发最新画面
+            return
+        end
+    end
+
     -- [特效] 随快照下发一次性消行框行号（客户端 oppRenderer 据此画 3D 框），发后清空避免重复
-    if self._fxRows then
+    if hasFxRows then
         snap.clearedRows = self._fxRows
         self._fxRows = nil
     end
@@ -463,7 +503,11 @@ function TetrisAIDriver:_broadcastSnapshot()
     end)
     if not ok then
         print("[P3][AIDriver] 广播快照失败: " .. tostring(err))
+        return
     end
+    self._snapLastSig = sig
+    self._snapLastAt = now
+    self._snapLastOver = snap.over and true or false
 end
 
 -- [技能] 消行积累能量：每消 1 行得 1 bar，满 NeedBars 换 1 power（与真人 TetrisGame:onLinesCleared 一致）

@@ -27,10 +27,10 @@ local function ref(key)
     return AssetRef[key]
 end
 
--- 【关键】CustomUIAPI 所有写控件接口的 InstanceUUID 注解=字符串；而 Config.* 存的是
--- CreativeInstance[key] 的数字 InstanceID（只有 AddVPEvent 第 4 参 @listen 要求数字）。
--- 历史代码把数字直接传给写接口，部分控件会静默失败（排行榜文本/语言标志只显示一部分）。
--- 统一走 writeWidget：数字 + 反查 UUID 两种形式都写一遍，任一被引擎接受即生效。
+-- 【客户端写控件接口】甲方实跑（2026-12）确认：写接口第 2 参必须传数字 InstanceID，
+-- 传 UUID 字符串会抛 "bad argument #1 (number expected, got string)"。
+-- LuaHint 注解虽写 InstanceUUID string，但客户端运行时按数字 ID 处理；旧版
+-- "数字 + 反查 UUID 双写"的第二遍每帧抛错并被引擎记为 SafeCallError，已废弃。
 local uuidCache = {}
 local function reverseUuid(id)
     if type(id) ~= "number" then return nil end
@@ -45,13 +45,27 @@ local function reverseUuid(id)
     return found
 end
 
+-- 把数字 ID / UUID key / 数字字符串统一规整为数字 InstanceID；无法解析则跳过，避免运行时抛错。
+local function resolveInstanceId(id)
+    if type(id) == "number" then return id end
+    if type(id) == "string" then
+        if type(CreativeInstance) == "table" then
+            local v = CreativeInstance[id]
+            if type(v) == "number" then return v end
+        end
+        return tonumber(id)
+    end
+    return nil
+end
+
 local function writeWidget(id, fn)
     if not id then return end
-    pcall(function() fn(id) end)
-    local uuid = reverseUuid(id)
-    if uuid and uuid ~= id then
-        pcall(function() fn(uuid) end)
+    local instanceId = resolveInstanceId(id)
+    if not instanceId then
+        print("[ClientUI][writeWidget] 非数字 InstanceID 已跳过: " .. tostring(id))
+        return
     end
+    pcall(function() fn(instanceId) end)
 end
 
 local function enableInteract(ps, id)
