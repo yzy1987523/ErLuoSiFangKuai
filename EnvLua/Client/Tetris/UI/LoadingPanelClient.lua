@@ -174,6 +174,23 @@ function LoadingPanelClient:Hide()
         return
     end
     pcall(function() self.canvas:SetVisible(false) end)
+    -- [回归修复] Show() 的 _showAll() 对每个子控件单独下发过 SetWidgetVisible(true)：
+    -- 只隐藏父 canvas 时，CustomUIAPI 层子控件仍是 visible=true，任何一次父面板被带出
+    -- 都会把 loading 遮罩重新显示，且之后没有第二次 Hide → 表现为「卡在 loading」。
+    local okA, all = pcall(function() return self.canvas:GetAllWidgets() end)
+    if okA and all then
+        local okN, n = pcall(function()
+            return (type(all.Num) == "function") and all:Num() or #all
+        end)
+        if okN then
+            for i = 0, (tonumber(n) or 0) - 1 do
+                local okC, w = pcall(function()
+                    return (type(all.Get) == "function") and all:Get(i) or all[i + 1]
+                end)
+                if okC and w then setVisible(w, false) end
+            end
+        end
+    end
 end
 
 function LoadingPanelClient:Destroy()

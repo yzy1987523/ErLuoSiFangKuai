@@ -63,6 +63,9 @@ local LOADING_SEC = 3
 -- [BigFrame3D] Battle 构建后会立即上报 hold/next 给服务端灌 3D 大框，RPC 往返+灌图约 1~2s。
 -- 若此时立刻隐藏 loading，玩家会看到一瞬默认图；故先保持 loading，缓冲后再隐藏。
 local BIGFRAME_WARMUP_SEC = 1.8
+-- [Loading] 硬保底：进 battle(3s) + 灌图缓冲(1.8s) + 2s 余量。
+-- 任何一步抛错/定时器丢失都必须撤掉遮罩，绝不让玩家永久停在 loading。
+local LOADING_HARD_TIMEOUT_SEC = LOADING_SEC + BIGFRAME_WARMUP_SEC + 2.0
 
 ---@param host WoWGameMain 提供 AddVPEvent/AddTimerOnce/AddTimer 的宿主
 function TetrisClient:new(host)
@@ -215,6 +218,7 @@ end
 function TetrisClient:_enterDualAIBet()
     self._dualAIBetPending = true
     self._betHandled = false
+    self._allReadyHandled = false   -- 分拆后是自己的新一局，允许处理定向 AllReady
     self.phase = "bet"
     if self.startPanel then self.startPanel:Hide() end
     if self.ui then self.ui:OnStartClicked() end
@@ -253,6 +257,11 @@ function TetrisClient:OnDualAISplit(gen, reason, keysStr, betsStr, firstKey)
     end
     local first = tonumber(firstKey) or 0
     self._dualAI = { gen = g, reason = tostring(reason), keys = keys, bets = bets, firstKey = first }
+    -- [回归修复] 分拆是全新的一局：清掉上局遗留的就绪/押注幂等标记与方块队列，
+    -- 否则定向 AllReady 会被旧 _allReadyHandled 幂等跳过，表现为一直卡在 loading。
+    self._allReadyHandled = false
+    self._betHandled = false
+    self.pieceQueue, self.pieceQueueLen, self._pieceQueueGen = nil, 0, nil
     self._aiTakeover = nil
     if self.battle and self.battle.OnAITakeover then
         pcall(self.battle.OnAITakeover, self.battle, 0, 0, g)
@@ -329,7 +338,16 @@ function TetrisClient:OnAITakeover(quitterKey, seat, gen)
         end
         self._betHandled = true
         self.phase = "betDone"
-        self.host:AddTimerOnce(0.3, function() self:_enterSkillSelect() end)
+        -- [回归修复] 原实现无条件 0.3s 后 _enterSkillSelect()：若此时 AllReady 已到、
+        -- 客户端已进 loading，技能面板会被重新盖回来（EnterBattle 只收 loading，不收技能面板）。
+        -- 加 phase 门控 + 单次标记，避免与 OnBetDone 的 1s 定时器双调度。
+        if not self._takeoverSkillTimer then
+            self._takeoverSkillTimer = true
+            self.host:AddTimerOnce(0.3, function()
+                self._takeoverSkillTimer = nil
+                if self.phase == "betDone" then self:_enterSkillSelect() end
+            end)
+        end
     end
 end
 
@@ -1022,23 +1040,29 @@ function TetrisClient:_paintIdleHidden(tag)
 end
 
 -- 自动进入开始界面（替代原「玩家点关闭按钮」的副作用）：只走一次；重复补发只重压隐藏。
+-- 【顺序】先显示开始界面、再隐藏 HelpUI（ShowStart 内部已在显示遮挡图/开始面板后才下发隐藏）。
 -- seat 锁延后到玩家落位后：原在点击时锁，现点击被移除，故由定时兜底（Battle 侧仍会再算一次）。
 function TetrisClient:_autoCloseIdle(tag)
     if not self.ui then return end
-    -- 每次到点都先重压隐藏（ShowStart 后 screen=start，不能因守卫跳过补隐藏）
-    self:_paintIdleHidden(tag)
     local sc = self.ui.screen
     if sc ~= "none" and sc ~= "prepare" then
-        print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") 跳过进入开始界面 screen=" .. tostring(sc))
+        -- 已在开始界面（或更后）：只补隐藏，不重复进流程
+        self:_paintIdleHidden(tag)
+        print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") 已进流程，补隐藏 screen=" .. tostring(sc))
         return
     end
     if self._idleAutoClosed then return end
     self._idleAutoClosed = true
-    print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") → 直接隐藏空闲界面并进入开始界面")
+    print("[DIAG][Idle] _autoCloseIdle(" .. tostring(tag) .. ") → 先显示开始界面，再隐藏空闲界面")
     local dynamic = self.startPanel and self.startPanel:HasDynamicPanel()
     self.ui.startPanelDynamic = dynamic
-    self.ui:OnPrepareClosed()   -- ShowStart：内部再隐藏一次 HelpUI 并显示开始界面 + 起 BGM
+    self.ui:OnPrepareClosed()   -- ShowStart：先显示开始界面/遮挡图，再隐藏 HelpUI + 起 BGM
     if self.startPanel then self.startPanel:Show() end
+    -- 延迟 0.15s 再压一次隐藏：确保在 ShowStart 的 CLICK_GUARD(0.1s) 显示回调之后（动态 ID 解析兜底）
+    local selfRef2 = self
+    self.host:AddTimerOnce(0.15, function()
+        selfRef2:_paintIdleHidden("显示开始界面后补隐藏")
+    end)
     -- [P7 时序] 玩家出生比 OnRoundStart 晚约 5s，此刻锁 seat 会读到过渡站位；延后 6s 再锁。
     local selfRef = self
     self.host:AddTimerOnce(6.0, function()
@@ -1466,7 +1490,8 @@ function TetrisClient:_reportPlayerReady()
             if self._dualAI then
                 gs:CallServerFunction("P7_DualAIReady", self.selfKey or 0, self.selectedSkill, self._dualAI.gen)
             else
-                gs:CallServerFunction("P7_PlayerReady", self.selfKey or 0, self._readyGen, self.selectedSkill)
+                -- [回归修复] P7_PlayerReady 保持原有两参契约；技能 key 只在分拆态由 P7_DualAIReady 上报。
+                gs:CallServerFunction("P7_PlayerReady", self.selfKey or 0, self._readyGen)
             end
         end
     end)
@@ -1477,6 +1502,33 @@ function TetrisClient:_reportPlayerReady()
     self.host:AddTimerOnce(1.5, function()
         if self.phase == "ready" and not self._allReadyHandled then self:_reportPlayerReady() end
     end)
+    -- [单人/接管兜底] 单人 AI 恒就绪：3s 仍没收到 AllReady（广播漏收/gen 错位/人数误判）
+    -- 就本地进 loading，绝不把「等待对方选择技能」永久挂起。刻意不推进 _readyGen，
+    -- 后续真正广播到达时 OnAllReady 被 _allReadyHandled 幂等跳过，不会重复开局。
+    -- 真人对战与 DualAI 分拆仍由服务端仲裁（分拆态有自己的定向 AllReady 重发链）。
+    self.host:AddTimerOnce(3.0, function()
+        if self._allReadyHandled or self.phase ~= "ready" then return end
+        if self._dualAI or self:IsVersusMode() then return end
+        print("[P7][Ready][Client] 单人/接管 AllReady 超时 → 本地进 loading gen=" .. tostring(self._readyGen))
+        self._allReadyHandled = true
+        self.pieceQueue, self.pieceQueueLen, self._pieceQueueGen = nil, 0, nil
+        self:_enterLoading("single-fallback")
+    end)
+    -- [DualAI 兜底] 定向 AllReady 丢失 / 服务端分拆态已清时，不能永久停在 ready：
+    -- 5s 后本地按随机队列进 loading（给服务端「重复 ready 补发」留足时间）。
+    -- 服务端 P7_DualAIReady 收到后已排 driver，对手盘的定向 AI 快照仍会到达。
+    if self._dualAI and not self._dualFallbackTimer then
+        self._dualFallbackTimer = true
+        self.host:AddTimerOnce(5.0, function()
+            self._dualFallbackTimer = nil
+            if self._allReadyHandled or self.phase ~= "ready" or not self._dualAI then return end
+            print("[DualAI][Client] 定向 AllReady 超时 → 本地进 loading dualGen=" ..
+                tostring(self._dualAI and self._dualAI.gen))
+            self._allReadyHandled = true
+            self.pieceQueue, self.pieceQueueLen, self._pieceQueueGen = nil, 0, nil
+            self:_enterLoading("dual-fallback")
+        end)
+    end
 end
 
 -- [PieceQueue] 接收服务端统一下发的方块序号序列；按 gen 与当前局对齐。
@@ -1489,6 +1541,48 @@ function TetrisClient:OnPieceQueue(gen, len, queue)
     print("[PQ][Client] 序列已缓存 gen=" .. tostring(gen) .. " len=" .. tostring(self.pieceQueueLen))
 end
 
+-- [Loading] 统一撤除遮罩：EnterBattle 收起旧预置 loading / 启动遮挡图 / 技能提示，
+-- loadingPanel:Hide() 收起动态 UMG。两路分开 pcall，任一路失败不影响另一路。
+-- _loadingCleared 幂等：硬保底定时器不会在已进对局后重复操作。
+function TetrisClient:_hideLoadingUI(reason)
+    if self._loadingCleared then return end
+    self._loadingCleared = true
+    local okU = pcall(function()
+        if self.ui then self.ui:EnterBattle() end
+    end)
+    local okP = pcall(function()
+        if self.loadingPanel then self.loadingPanel:Hide() end
+    end)
+    print("[Loading] 撤除遮罩 reason=" .. tostring(reason) ..
+        " ui=" .. tostring(okU) .. " panel=" .. tostring(okP))
+end
+
+-- [Loading] 统一进入 loading：先挂开局定时器 + 硬保底，再写 UI。
+-- UI 写入整体包 pcall（GS 转发 AllReady 时也套了 pcall，异常会被静默吞掉），
+-- 这样即使某一步写控件抛错，也绝不会让「遮罩已显示但开局定时器没注册」的死锁发生。
+function TetrisClient:_enterLoading(tag)
+    self.phase = "loading"
+    self._loadingCleared = false
+    self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)
+    self.host:AddTimerOnce(LOADING_HARD_TIMEOUT_SEC, function()
+        if self._loadingCleared then return end
+        -- 玩家已回大厅/进结算时不再强行把 screen 切成 battle
+        if self.phase ~= "loading" and self.phase ~= "battle" then
+            self._loadingCleared = true
+            return
+        end
+        print("[Loading][WARN] " .. tostring(tag) .. " 超时未进对局 → 强制撤除遮罩")
+        self:_hideLoadingUI("hard-timeout:" .. tostring(tag))
+    end)
+    pcall(function()
+        self.ui:OnAllReady()
+        if self.skillSelectPanel then self.skillSelectPanel:Hide() end
+        local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
+        self.ui:ShowLoading(dynamicLoading)
+        if self.loadingPanel then self.loadingPanel:Show() end
+    end)
+end
+
 -- [P7 双方就绪] 服务端广播全员就绪：隐藏等待提示/技能面板 → 进 loading → LOADING_SEC 秒后一起开局。
 -- 幂等：服务端为补发漏收者可能多次广播，本方只处理一次。
 function TetrisClient:OnAllReady(gen)
@@ -1498,7 +1592,6 @@ function TetrisClient:OnAllReady(gen)
     end
     self._allReadyHandled = true
     self._readyGen = (tonumber(gen) or 0) + 1   -- 推进代号，供下一局握手
-    self.phase = "loading"
     -- [PieceQueue] 本局 gen 队列缺失（漏收广播）→ 请求服务端补发，loading 3s 内可达；
     -- 仍未到则建板时回退本地随机，不阻塞开局。
     if not self.pieceQueue or self._pieceQueueGen ~= tonumber(gen) then
@@ -1510,52 +1603,62 @@ function TetrisClient:OnAllReady(gen)
     end
     print("[P7][Ready][Client] AllReady 收到 gen=" .. tostring(gen) ..
         " → 新代号=" .. tostring(self._readyGen))
-    self.ui:OnAllReady()                              -- ① 隐藏等待提示 + 技能选择面板
-    if self.skillSelectPanel then self.skillSelectPanel:Hide() end
-    -- ② 动态 loading 资源可用时由 LoadingPanelClient 负责遮罩/进度条/多语言文本，
-    --    ClientUI 只做 HUD/临时提示等旁支；资源未注册则整块回退旧预置面板。
-    local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
-    self.ui:ShowLoading(dynamicLoading)
-    if self.loadingPanel then self.loadingPanel:Show() end
-    self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)  -- ③ 双方就绪后 loading 展示 → 开局
+    self:_enterLoading("p7")
 end
 
 -- [DualAI] 只属于自己这局的 AllReady：按 targetKey 过滤，另一玩家无交集。
 function TetrisClient:OnDualAIAllReady(targetKey, gen, len, queueStr)
     if not self._dualAI then return end
     local tk = tonumber(targetKey) or 0
-    if tk ~= (tonumber(self.selfKey) or 0) then return end
+    local myKey = tonumber(self.selfKey) or 0
+    if myKey <= 0 then
+        pcall(function()
+            local ps = Game:GetPlayerStateByPlayerKey(nil)
+            if ps and ps.GetPlayerKey then myKey = tonumber(ps:GetPlayerKey()) or 0 end
+        end)
+        if myKey > 0 then self.selfKey = myKey end
+    end
+    if tk ~= myKey then return end
     if self._allReadyHandled then
         print("[DualAI][Client] 定向 AllReady 重复，幂等跳过 targetKey=" .. tostring(tk))
         return
     end
     self._allReadyHandled = true
-    self._readyGen = (tonumber(gen) or 0) + 1
+    -- 这里的 gen 是「分拆代号」不是 P7 就绪代号，绝不能拿它推进 _readyGen，
+    -- 否则分拆结束后的下一局 ready 代号会与服务端错位。
     self.phase = "loading"
+    -- [回归修复] 队列元素必须是【数字】：Board 用 TetrisConfig.Pieces[t] 索引，
+    -- 字符串 t 会让 Pieces["3"] 为 nil → spawn 报错被 pcall 吞掉 → loading 永久停留。
+    -- len 是元素个数，解析数不符就整体回退本地随机，绝不把半成品队列注入建板。
     local n = tonumber(len) or 0
+    self.pieceQueue, self.pieceQueueLen, self._pieceQueueGen = nil, 0, nil
     if n > 0 then
-        local parts = splitSimple(queueStr, ",")
-        if #parts > 0 then
+        local parts = {}
+        for seg in string.gmatch(tostring(queueStr or ""), "[^,]+") do
+            local v = tonumber(seg)
+            if v then parts[#parts + 1] = v end
+        end
+        if #parts == n then
             self.pieceQueue = parts
-            self.pieceQueueLen = #parts
+            self.pieceQueueLen = n
             self._pieceQueueGen = tonumber(gen) or 0
+        else
+            print("[DualAI][Client] 队列长度不符 期望=" .. tostring(n) ..
+                " 解析=" .. tostring(#parts) .. " → 回退本地随机")
         end
     end
     print("[DualAI][Client] 定向 AllReady targetKey=" .. tostring(tk) ..
         " gen=" .. tostring(gen) .. " 队列=" .. tostring(self.pieceQueueLen))
-    self.ui:OnAllReady()
-    if self.skillSelectPanel then self.skillSelectPanel:Hide() end
-    local dynamicLoading = self.loadingPanel and self.loadingPanel:HasDynamicPanel()
-    self.ui:ShowLoading(dynamicLoading)
-    if self.loadingPanel then self.loadingPanel:Show() end
-    self.host:AddTimerOnce(LOADING_SEC, function() self:_startBattle() end)
+    self:_enterLoading("dual")
 end
 
 function TetrisClient:_startBattle()
     -- 新架构：对局本体交给 Battle（双盘渲染+输入+模式判断+结算上报）。
     -- 这里只负责 UI 流程切换 + 通过回调把 HUD/结算/排行榜接回 TetrisClient。
     local selfRef = self
-    self.ui:HideSkillHintUI()
+    -- [回归修复] 原实现这行在 pcall 之外：一旦写控件抛错，整个 _startBattle 抛出且无人捕获，
+    -- loading 遮罩永久停留、控制台还没有任何错误日志。
+    pcall(function() self.ui:HideSkillHintUI() end)
     self.phase = "battle"
     -- [BigFrame3D] 不再立即 EnterBattle 隐藏 loading：先构建 Battle（内部立即上报 hold/next），
     -- 等 RPC 往返把 3D 大框灌好后，再隐藏 loading + 启动重力，避免玩家看到一瞬默认图。
@@ -1646,16 +1749,20 @@ function TetrisClient:_startBattle()
         -- Start() 已立即本地灌 hold/next，等 BIGFRAME_WARMUP_SEC 让 UMG 异步加载完成，
         -- 玩家看到对局的瞬间大框图已就绪；同时避免玩家在 loading 期间看到方块提前下落。
         self.host:AddTimerOnce(BIGFRAME_WARMUP_SEC, function()
-            if not selfRef.battle then return end
-            selfRef.ui:EnterBattle()             -- 隐藏 loading 遮罩（旧预置面板，动态模式下已是隐藏态）
-            if selfRef.loadingPanel then selfRef.loadingPanel:Hide() end  -- 隐藏动态 loading UMG
-            selfRef.battle:SetLoadingHidden()    -- 满足下落门控，开始重力
+            if not selfRef.battle then
+                -- 旧实现在这里直接 return，遮罩就再也没人撤了
+                selfRef:_hideLoadingUI("battle-nil")
+                return
+            end
+            selfRef:_hideLoadingUI("bigframe")
+            pcall(function() selfRef.battle:SetLoadingHidden() end)
             print("[P7/BigFrame3D] 灌图缓冲 " .. tostring(BIGFRAME_WARMUP_SEC) ..
                 "s 结束 → 隐藏 loading + 启动重力")
         end)
     end)
     if not ok then
         print("[TetrisClient] _startBattle 失败: " .. tostring(err))
+        self:_hideLoadingUI("start-failed")
         return
     end
     -- [Skin] 双盘 renderer 已建好，立即套用方块皮肤（对手 key 可能还未到，到时 OnPlayerInfo 再补）

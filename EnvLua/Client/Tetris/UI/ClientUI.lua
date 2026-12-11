@@ -487,11 +487,6 @@ function ClientUI:ShowStart(skipPanel)
         " Panel=" .. tostring(H.Panel) .. " BtnClose=" .. tostring(H.BtnClose))
     -- [BGM] 只要进入开始界面就确认 BGM 在播（覆盖 OnPrepareClosed/Init 等所有入口，幂等不重切）
     if self.deps.onStartScreen then self.deps.onStartScreen() end
-    -- 关闭准备界面：面板用 HideForce+图片透明度；按钮可见性与整体透明度两套一起关（不碰 Interaction）。
-    self:HideForce(H.Panel)
-    self:Opacity(H.Panel, 0.0)
-    self:HideForce(H.BtnClose)
-    self:WidgetOpacity(H.BtnClose, 0.0)
     self:_goto("start", function()
         local S = Config.SkillSelect or {}
         -- 启动前遮挡图：显示开始界面时一并点亮，盖住启动阶段的底层画面，直到 loading 隐藏才撤。
@@ -502,6 +497,12 @@ function ClientUI:ShowStart(skipPanel)
             self:Show(S.StartBtn, true)
             self:_showStartEntrances(true)  -- 帮助/声音/语言/排行榜入口随开始界面一起显示
         end
+        -- 【顺序】先点亮开始界面/遮挡图，再隐藏 HelpUI：避免先隐藏后出现的空窗黑屏。
+        -- 面板用 HideForce+图片透明度；按钮可见性与整体透明度两套一起关（不碰 Interaction）。
+        self:HideForce(H.Panel)
+        self:Opacity(H.Panel, 0.0)
+        self:HideForce(H.BtnClose)
+        self:WidgetOpacity(H.BtnClose, 0.0)
         -- 父面板显示会异步带出子控件、覆盖刚下发的显隐；延迟强制补写一次，避免"显示不全"。
         self.host:AddTimerOnce(0.25, function()
             if self.screen ~= "start" then return end

@@ -970,6 +970,10 @@ function ClassicGameState:_startAITakeover(quitterKey, quitterSeat)
         active = true, quitterKey = quitterKey, seat = quitterSeat,
         gen = self._takeoverGen, snapReady = (snap ~= nil),
     }
+    -- [回归修复] 开局/押注阶段退出可能残留上一局的 ready 记账，
+    -- 不清会让在场玩家的 P7_PlayerReady 被判「重复」→ 本局永不广播 AllReady → 客户端卡 loading。
+    -- 注意不动 _allReadyBroadcast：它是「loading 阶段退出」分支的判据。
+    self._readyKeys = {}
     print("[AITakeover][Server/GS] 静默接管 key=" .. tostring(quitterKey) ..
         " seat=" .. tostring(quitterSeat) .. " 快照=" .. tostring(snap ~= nil) ..
         " gen=" .. tostring(self._takeoverGen))
@@ -1006,7 +1010,26 @@ function ClassicGameState:_onPlayerExitGame(quitterPs, bIsEscape)
         " escape=" .. tostring(bIsEscape))
     if self:_dualAIActive() then
         -- [DualAI] 分拆后两人已无交集：一方退出只结束它自己的对局，不广播对方退出提示。
-        print("[DualAI][Server/GS] 分拆态退出，忽略对另一玩家的影响 key=" .. tostring(key))
+        -- 同时把退出者标为「整场已结算」，否则它永远不结算会让 _dualAI 残留到下一场，
+        -- 导致 P7_PlayerReady 被分拆态忽略、新对局卡在等待提示。
+        local d = self._dualAI
+        d.settled = d.settled or {}
+        d.settled[key] = true
+        local drv = self._dualAIDrivers and self._dualAIDrivers[key]
+        if drv then pcall(function() drv:Stop() end); self._dualAIDrivers[key] = nil end
+        local allDone = true
+        for _, k in ipairs(d.keys or {}) do
+            if not d.settled[k] then allDone = false end
+        end
+        if allDone then
+            for _, rest in pairs(self._dualAIDrivers or {}) do pcall(function() rest:Stop() end) end
+            self._dualAIDrivers = {}
+            self._dualAI = nil
+            self:BroadcastModeInfo(true)
+            print("[DualAI][Server/GS] 分拆双方均已结束，清理分拆态")
+        end
+        print("[DualAI][Server/GS] 分拆态退出，忽略对另一玩家的影响 key=" .. tostring(key) ..
+            " 全结束=" .. tostring(allDone))
         return
     end
     if self:_isMatchParticipant(key) then
@@ -1650,6 +1673,12 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
         print("[DualAI][Server/GS] 回合结算 key=" .. tostring(key) .. " win=" .. tostring(finalWin) ..
             " 本人胜场=" .. tostring(d.wins[key]) .. "/" .. tostring(target) ..
             " final=" .. tostring(dualFinal))
+        -- [BO3] 非最终局：放开本人下一轮的定向 ready，否则 P7_DualAIReady 会因
+        -- d.readyKeys[key] 仍为 true 判「重复」，下一局永远等不到定向 AllReady。
+        if not dualFinal then
+            d.readyKeys = d.readyKeys or {}
+            d.readyKeys[key] = nil
+        end
         if dualFinal and not d.settled[key] then
             d.settled[key] = true
             local bet = tonumber(d.betByKey and d.betByKey[key]) or 0
@@ -2102,6 +2131,18 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
         print("[DualAI][Server/GS] P5_RequestAI 忽略：分拆态由独立 Driver 管理 key=" .. tostring(difficultyKey))
         return
     end
+    -- [DualAI] 已进入单人人机对局：撤销「等第二人」的押注/技能超时计时，
+    -- 避免玩家开打后 10s 被错误分拆（单人流程本就不需要等对方）。
+    if self._dualAISkillTimer then
+        pcall(function() self:RemoveTimer(self._dualAISkillTimer) end)
+        self._dualAISkillTimer = nil
+    end
+    if self._dualAIBetTimer then
+        pcall(function() self:RemoveTimer(self._dualAIBetTimer) end)
+        self._dualAIBetTimer = nil
+    end
+    self._dualAISkillFirstKey = nil
+    self._dualAIBetFirstKey = nil
     local playerCount = 0
     pcall(function()
         local ps = Game:GetAllPlayerStates()
@@ -2116,6 +2157,12 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
         if TetrisConfig.IsDifficultyKey and TetrisConfig.IsDifficultyKey(difficultyKey) then
             self._aiLevelKey = difficultyKey
             self._aiQuality = q
+        end
+        -- [回归修复] 客户端走「单人兜底」本地进 loading 时，服务端没广播 AllReady、
+        -- 也就没排接管 driver；这里补一次启动（_spawnTakeoverDriver 有 running 去重），
+        -- 保证对手盘不会空着不动。
+        if not (self._p3Driver and self._p3Driver.running) then
+            pcall(function() self:_spawnTakeoverDriver() end)
         end
         print("[P5][Server/GS] P5_RequestAI 接管态：仅更新难度，不重建 AI key=" ..
             tostring(difficultyKey) .. " q=" .. tostring(q))
@@ -2139,6 +2186,9 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
         self._aiQuality = q
         self._aiSkillKey = skillKey  -- AI 用与玩家相同的技能
         self:StartAI()
+        -- [单人兜底] 若本局是客户端本地进的 loading（服务端未广播 AllReady），
+        -- 这里清掉未闭环的 ready 记账，避免下一局首 ready 被判「重复」而再次等不到广播。
+        self._readyKeys = {}
     end
     -- 难度键就绪后刷新背景灌图（几何可能早于本请求就绪，Ensure 内部幂等）
     self:_ensureBackgroundWidgets(0)
@@ -2298,14 +2348,24 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen, skillKey)
         if self._pieceQueueStr then
             pcall(function() self:CallClientFunctionMulticast("P7_PieceQueue", lastGen, #self._pieceQueue, self._pieceQueueStr) end)
         end
+        -- [回归修复] 这里 return 会让本局不生成序列、不启动接管 AI，但客户端会因补发的旧
+        -- AllReady 进 loading。接管态补排一次 driver，保证对手盘立刻有数据、不留空盘。
+        if self:_takeoverActive() and not (self._takeover.snapReady)
+            and not (self._p3Driver and self._p3Driver.running) then
+            local gsRef = self
+            self:AddTimerOnce(3.0, function() gsRef:_spawnTakeoverDriver() end)
+            print("[AITakeover][Server/GS] gen 落后补发 → 3s 后补启动接管AI")
+        end
         print("[P7][Ready][Server] 客户端 gen 落后(" .. tostring(g) .. "<" .. tostring(self._readyGen) ..
             ") 补发 AllReady gen=" .. tostring(lastGen) .. " playerKey=" .. tostring(key))
         return
     end
     if g > self._readyGen then
-        print("[P7][Ready][Server][WARN] 客户端 gen 超前(" .. tostring(g) .. ">" .. tostring(self._readyGen) ..
-            ")，忽略 playerKey=" .. tostring(key))
-        return
+        -- [回归修复] 客户端代号超前（多为补发旧 AllReady 后客户端已推进）时不再忽略本局 ready，
+        -- 以客户端为准校正服务端代号；否则本局永远等不到 AllReady → 卡 loading。
+        print("[P7][Ready][Server] 客户端 gen 超前(" .. tostring(g) .. ">" .. tostring(self._readyGen) ..
+            ") → 校正代号后继续 playerKey=" .. tostring(key))
+        self._readyGen = g
     end
 
     self._readyKeys = self._readyKeys or {}
@@ -2325,35 +2385,6 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen, skillKey)
     end
     self._readyKeys[key] = true
 
-    -- [DualAI] 首 ready 到达后 10 秒另一人还没 ready → 解除配对，双方各自单人人机 BO3。
-    local readyCnt = 0
-    for _ in pairs(self._readyKeys) do readyCnt = readyCnt + 1 end
-    if readyCnt == 1 and not self:_takeoverActive() and not self._dualAISkillTimer then
-        local sec = 10.0
-        local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
-        if okCfg and C and C.DualAI then sec = tonumber(C.DualAI.SkillTimeoutSec) or sec end
-        self._dualAISkillFirstKey = key
-        self._dualAISkillTimer = self:AddTimerOnce(sec, function()
-            self._dualAISkillTimer = nil
-            if self:_dualAIActive() or self:_takeoverActive() then return end
-            local cnt = 0
-            for _ in pairs(self._readyKeys or {}) do cnt = cnt + 1 end
-            if cnt >= 2 then return end
-            local bet = 0
-            if self._betKeys and self._dualAISkillFirstKey then
-                bet = tonumber(self._betKeys[self._dualAISkillFirstKey]) or 0
-            end
-            print("[DualAI][Server/GS] 技能超时 " .. tostring(sec) .. "s → 分拆 firstKey=" ..
-                tostring(self._dualAISkillFirstKey))
-            self:_enterDualAISplit("skill_timeout", self._dualAISkillFirstKey, bet)
-        end)
-        print("[DualAI][Server/GS] 首 ready 计时开始 " .. tostring(sec) .. "s key=" .. tostring(key))
-    elseif readyCnt >= 2 and self._dualAISkillTimer then
-        pcall(function() self:RemoveTimer(self._dualAISkillTimer) end)
-        self._dualAISkillTimer = nil
-        self._dualAISkillFirstKey = nil
-    end
-
     -- 服务端权威统计真人数（LuaArray :Num() 0 基），单人 need=1（AI 视为恒就绪）
     local playerCount = 0
     pcall(function()
@@ -2370,11 +2401,49 @@ function ClassicGameState:P7_PlayerReady(playerKey, gen, skillKey)
     end
     local readyCount = 0
     for _ in pairs(self._readyKeys) do readyCount = readyCount + 1 end
+
+    -- [DualAI] 只有在「确实要等第二位真人」(need>=2) 时才挂 10 秒技能超时分拆计时。
+    -- 单人 need=1 会立刻广播 AllReady，绝不能挂计时器：否则 10s 后会把已开打的单人局错误分拆。
+    if need >= 2 and readyCount == 1 and not self:_takeoverActive() and not self._dualAISkillTimer then
+        local sec = 10.0
+        local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
+        if okCfg and C and C.DualAI then sec = tonumber(C.DualAI.SkillTimeoutSec) or sec end
+        self._dualAISkillFirstKey = key
+        self._dualAISkillTimer = self:AddTimerOnce(sec, function()
+            self._dualAISkillTimer = nil
+            if self:_dualAIActive() or self:_takeoverActive() then return end
+            -- 本局 AllReady 已广播（握手闭环）说明并非「等第二人」场景：不再分拆。
+            if self._allReadyBroadcast then return end
+            local cnt = 0
+            for _ in pairs(self._readyKeys or {}) do cnt = cnt + 1 end
+            if cnt >= 2 then return end
+            local bet = 0
+            if self._betKeys and self._dualAISkillFirstKey then
+                bet = tonumber(self._betKeys[self._dualAISkillFirstKey]) or 0
+            end
+            print("[DualAI][Server/GS] 技能超时 " .. tostring(sec) .. "s → 分拆 firstKey=" ..
+                tostring(self._dualAISkillFirstKey))
+            self:_enterDualAISplit("skill_timeout", self._dualAISkillFirstKey, bet)
+        end)
+        print("[DualAI][Server/GS] 首 ready 计时开始 " .. tostring(sec) .. "s key=" .. tostring(key))
+    elseif (readyCount >= 2 or need < 2) and self._dualAISkillTimer then
+        pcall(function() self:RemoveTimer(self._dualAISkillTimer) end)
+        self._dualAISkillTimer = nil
+        self._dualAISkillFirstKey = nil
+    end
+
     print("[P7][Ready][Server] 收到 ready playerKey=" .. tostring(key) ..
         " 已就绪=" .. tostring(readyCount) .. "/" .. tostring(need) ..
         " 真人数=" .. tostring(playerCount) .. " gen=" .. tostring(g))
 
     if readyCount < need then return end   -- 还有人没就绪：等（WaitHint 由客户端维持显示）
+
+    -- [DualAI] 本局就绪已完成（含单人 need=1）：撤销残留的技能超时计时，避免开局后 10s 被误分拆。
+    if self._dualAISkillTimer then
+        pcall(function() self:RemoveTimer(self._dualAISkillTimer) end)
+        self._dualAISkillTimer = nil
+        self._dualAISkillFirstKey = nil
+    end
 
     local sendGen = self._readyGen
     -- [PieceQueue] 服务端统一生成 1000 长方块序号序列（单人/双人同流程），随 AllReady 一起下发；
@@ -2472,8 +2541,9 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         " 已押=" .. tostring(betCount) .. "/" .. tostring(need) .. " gen=" .. tostring(g) ..
         " 接管=" .. tostring(self:_takeoverActive()))
 
-    -- [DualAI] 首押注到达后 10 秒仍无人押注 → 解除配对，双方各自单人人机。
-    if betCount == 1 and not self:_takeoverActive() and not self._dualAIBetTimer then
+    -- [DualAI] 只有在确实要等第二位真人押注(need>=2)时才挂 10 秒超时分拆计时；
+    -- 单人/接管态不需要等对方押注，挂计时器只会让已开打的对局被误分拆。
+    if need >= 2 and betCount == 1 and not self:_takeoverActive() and not self._dualAIBetTimer then
         local sec = 10.0
         local okCfg, C = pcall(require, "EnvLua.Common.Tetris.TetrisConfig")
         if okCfg and C and C.DualAI then sec = tonumber(C.DualAI.BetTimeoutSec) or sec end
@@ -2482,6 +2552,8 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
         self._dualAIBetTimer = self:AddTimerOnce(sec, function()
             self._dualAIBetTimer = nil
             if self:_dualAIActive() or self:_takeoverActive() then return end
+            -- 本局已进流程（AllReady 广播过）就不再因押注超时分拆。
+            if self._allReadyBroadcast then return end
             local cnt = 0
             for _ in pairs(self._betKeys or {}) do cnt = cnt + 1 end
             if cnt >= 2 then return end
@@ -2490,13 +2562,20 @@ function ClassicGameState:P7_ReportBet(playerKey, amount, gen)
             self:_enterDualAISplit("bet_timeout", self._dualAIBetFirstKey, self._dualAIBetFirstAmt)
         end)
         print("[DualAI][Server/GS] 首押注计时开始 " .. tostring(sec) .. "s key=" .. tostring(key))
-    elseif betCount >= 2 and self._dualAIBetTimer then
+    elseif (betCount >= 2 or need < 2) and self._dualAIBetTimer then
         pcall(function() self:RemoveTimer(self._dualAIBetTimer) end)
         self._dualAIBetTimer = nil
         self._dualAIBetFirstKey = nil
     end
 
     if betCount < need then return end
+
+    -- [DualAI] 本局押注齐（含单人）→ 撤销残留超时计时，避免进流程后 10s 被误分拆。
+    if self._dualAIBetTimer then
+        pcall(function() self:RemoveTimer(self._dualAIBetTimer) end)
+        self._dualAIBetTimer = nil
+        self._dualAIBetFirstKey = nil
+    end
 
     local sendGen = self._betGen
     -- [Yazhu] 取双方押注的较小值为本局最终押注额
@@ -2550,9 +2629,13 @@ function ClassicGameState:P7_DualAIReady(playerKey, skillKey, gen)
     if key <= 0 then return end
     local d = self._dualAI
     d.readyKeys = d.readyKeys or {}
-    if d.readyKeys[key] then
-        print("[DualAI][Server/GS] 重复 ready 忽略 key=" .. tostring(key))
-        return
+    -- [回归修复] 客户端定向 AllReady 丢失/早到被缓存时会每 1.5s 重发 ready；
+    -- 旧实现判「重复」直接 return，补发永远等不到 → 双方都卡在 loading。
+    -- 现在重复 ready 也补发一次定向 AllReady（客户端 _allReadyHandled 幂等），
+    -- 只在首次 ready 排 driver 启动定时器。
+    local firstReady = not d.readyKeys[key]
+    if not firstReady then
+        print("[DualAI][Server/GS] 重复 ready → 补发定向 AllReady key=" .. tostring(key))
     end
     d.readyKeys[key] = true
     d.skillByKey = d.skillByKey or {}
@@ -2566,20 +2649,26 @@ function ClassicGameState:P7_DualAIReady(playerKey, skillKey, gen)
         end
     end
     local qStr = self._pieceQueueStr or ""
+    -- len 必须是「队列元素个数」，不能传 #qStr（逗号串的字节数）：
+    -- 客户端按 len 校验解析结果，传字节数会校验失败回退本地随机；旧版更会把字符串序号直接用于建板报错。
+    local qLen = (self._pieceQueue and #self._pieceQueue) or 0
     local ok, err = pcall(function()
-        self:CallClientFunctionMulticast("P7_DualAIAllReady", key, d.gen, #qStr, qStr)
+        self:CallClientFunctionMulticast("P7_DualAIAllReady", key, d.gen, qLen, qStr)
     end)
     print("[DualAI][Server/GS] 定向 AllReady targetKey=" .. tostring(key) ..
         " dualGen=" .. tostring(d.gen) .. " skill=" .. tostring(skillKey) ..
+        " 队列=" .. tostring(qLen) ..
         " 广播ok=" .. tostring(ok) .. (ok and "" or (" err=" .. tostring(err))))
 
-    local gsRef = self
-    self:AddTimerOnce(3.0, function()
-        if not gsRef:_dualAIActive() then return end
-        if gsRef._spawnDualAIDriver then
-            pcall(function() gsRef:_spawnDualAIDriver(key) end)
-        end
-    end)
+    if firstReady then
+        local gsRef = self
+        self:AddTimerOnce(3.0, function()
+            if not gsRef:_dualAIActive() then return end
+            if gsRef._spawnDualAIDriver then
+                pcall(function() gsRef:_spawnDualAIDriver(key) end)
+            end
+        end)
+    end
 end
 
 -- [PieceQueue] 客户端漏收队列时请求补发：只回传给请求方（单播），用当前 gen 标记本局
