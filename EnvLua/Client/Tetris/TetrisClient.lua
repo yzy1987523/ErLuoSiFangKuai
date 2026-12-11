@@ -1868,7 +1868,18 @@ end
 -- [BO3] 回合结算按钮「开始下一局」：关结算 → 重置本局 ready 幂等 → 进技能选择；
 -- 对方也选好后走既有 P7_PlayerReady/AllReady 握手直接进下一局游戏（无 AI 难度/押注界面）。
 function TetrisClient:_onNextRound()
-    if self.phase ~= "settle" then return end
+    -- [Bot局修复] PVP 转 bot 局结算后，引擎回合结束回调 OnRoundEnd 会把 phase 改成 "over"，
+    -- 旧门禁 `phase ~= "settle"` 会静默 return，表现为结算面板上「开始下一局」点击无效。
+    -- 改以「结算面板可见」判定结算态，并兼容 settle/over，避免依赖易被引擎覆盖的 phase。
+    local settleVisible = self.jiesuanPanel and self.jiesuanPanel.visible
+    if self.phase ~= "settle" and not (self.phase == "over" and settleVisible) then
+        print("[DIAG][NextRound] 门禁拦截 phase=" .. tostring(self.phase) ..
+              " jiesuanVisible=" .. tostring(settleVisible == true))
+        return
+    end
+    print("[DIAG][NextRound] 进入 phase=" .. tostring(self.phase) ..
+          " dualAI=" .. tostring(self._dualAI ~= nil) ..
+          " takeover=" .. tostring(self._aiTakeover ~= nil))
     print("[BO3][Client] 开始下一局 → 技能选择 my=" .. tostring(self.myWins) .. " opp=" .. tostring(self.oppWins))
     if self.jiesuanPanel then self.jiesuanPanel:Close() end
     self._allReadyHandled = false   -- 新一局：允许再次处理 AllReady 广播
