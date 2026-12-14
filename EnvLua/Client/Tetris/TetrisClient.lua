@@ -1255,6 +1255,12 @@ function TetrisClient:_onStartGame()
     self._dualAllReadyGen = nil
     self._aiTakeover = nil
     TetrisClient.PendingAITakeover = nil
+    -- [DualAI 跨场修复] 清掉上一场回大厅时写死的单人标记：_forceSingleAfterTakeover 只在
+    -- OnModeInfo(false) 才清，若新一场服务端广播 isVersus=true 就永远清不掉 → IsVersusMode() 恒 false
+    -- → 第二次点开始直接走单人，进不了 PVP 也就无从再次触发分拆。_modeInfo 置 nil 让本次 _requestModeInfo
+    -- 的权威广播刷新；在此之前 IsVersusMode() 回退「本地人数>=2」判断，两名真人在场即可正常进 PVP。
+    self._forceSingleAfterTakeover = false
+    self._modeInfo = nil
     if self._dualAI then
         -- [DualAI] 分拆后双方已无交集：点开始只进入自己的押注界面，不再向对方广播等待提示。
         print("[DualAI][Client] 分拆态点开始 → 进入自己的押注界面")
@@ -2029,12 +2035,14 @@ function TetrisClient:_onSettleExit()
     self._opponentQuitFrozen = false -- [QuitPanel] 返回开始界面重置冻结标记
     self._aiTakeover = nil          -- [AI接管] 回大厅清接管标记；下次点开始走单人流程
     TetrisClient.PendingAITakeover = nil
-    -- [DualAI] 分拆局回大厅：清掉分拆标记，下次点开始按自己的单人流程走。
+    -- [DualAI] 分拆局回大厅：清掉分拆标记；_modeInfo 置 nil 交给下次点开始的服务端权威广播刷新，
+    -- 不再写死单人——否则第二次点开始 IsVersusMode() 读残留 false，进不了 PVP 从而无法再次分拆。
     if self._dualAI then
         self._dualAI = nil
         self._dualAIBetPending = false
-        self._modeInfo = { isVersus = false, playerCount = 1 }
-        print("[DualAI][Client] 回大厅清分拆标记 → 下次点开始走单人流程")
+        self._modeInfo = nil
+        self._forceSingleAfterTakeover = false
+        print("[DualAI][Client] 回大厅清分拆标记 → 下次点开始重新判模式（可再次分拆）")
     end
     self.phase = "prepare"
 end

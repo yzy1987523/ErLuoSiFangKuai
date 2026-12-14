@@ -29,6 +29,18 @@ local function stepsFor(seconds, step)
     return math.max(1, math.floor(seconds / (step or 0.1) + 0.5))
 end
 
+-- [Bot 多样性] 私有 LCG PRNG（纯算术，规避沙箱 Lua 版本位运算兼容风险）：
+-- 不污染全局 math.random（真人盘/队列生成用），同一 seed 可完整复现一局 AI 行为便于验证，
+-- 不同 seed 令 Bot 每局打法不同。数值控制在 2^31 内，乘法不丢整数精度。
+local function makeRng(seed)
+    local s = math.floor(tonumber(seed) or 0) % 2147483647
+    if s <= 0 then s = 16807 end
+    return function()
+        s = (s * 16807) % 2147483647
+        return s / 2147483647
+    end
+end
+
 function TetrisAIDriver:new(host, opts)
     opts = opts or {}
     local o = setmetatable({}, self)
@@ -75,6 +87,25 @@ function TetrisAIDriver:new(host, opts)
     -- [难度控制] 档位 + 技能释放等待回合数
     o.tier = tierOf(o.quality)
     o.skillDelayTurns = (o.tier == "easy" and 5) or (o.tier == "normal" and 3) or 0
+    -- [Bot 多样性] 每局独立 seed → 私有 RNG → 打法风格/候选抖动/技能延迟都在档位范围内浮动。
+    -- 不传 aiSeed（旧调用/兼容）时 _rng=nil，bestMove 走确定性分支，行为与历史完全一致。
+    o.aiSeed = tonumber(opts.aiSeed) or nil
+    if o.aiSeed then
+        o._rng = makeRng(o.aiSeed)
+        o.style = TetrisAI.PickStyle(o._rng)
+        -- jitter 以「分数单位」计（evaluate 里一行=120）；10~25 只近优微调，不抽到烂解。
+        o.jitter = 10 + math.floor((o._rng() or 0) * 16)
+        -- 技能延迟在档位基准 ±1~2 回合内浮动（hard 仍保持 0~1，不破坏"满能量即放"手感）。
+        if o.tier == "easy" then
+            o.skillDelayTurns = 4 + math.floor((o._rng() or 0) * 3)      -- 4~6
+        elseif o.tier == "normal" then
+            o.skillDelayTurns = 2 + math.floor((o._rng() or 0) * 3)      -- 2~4
+        else
+            o.skillDelayTurns = math.floor((o._rng() or 0) * 2)          -- 0~1
+        end
+    else
+        o.style, o.jitter = nil, 0
+    end
     -- [技能] AI 用与玩家相同的技能；能量/回合状态（与真人规则一致：消行得 bar，满 NeedBars 换 power）
     o.skillKey = opts.skillKey or nil
     o._bars = 0
@@ -113,7 +144,9 @@ function TetrisAIDriver:Start()
     self._frameSender = Snapshot.NewFrameSender(0.1)
     self._prevRotateLockActive = nil   -- [SK01] 重开时重置锁定边沿基准
     print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag) ..
-        " pieceQueue=" .. tostring(self.pieceQueue and #self.pieceQueue or 0))
+        " pieceQueue=" .. tostring(self.pieceQueue and #self.pieceQueue or 0) ..
+        " aiSeed=" .. tostring(self.aiSeed) .. " style=" .. tostring(self.style) ..
+        " jitter=" .. tostring(self.jitter))
     self:_schedule()
 end
 
@@ -133,7 +166,12 @@ end
 function TetrisAIDriver:_schedule()
     if not self.running then return end
     local selfRef = self
-    self._timer = self.host:AddTimerOnce(self.interval, function() selfRef:_step() end)
+    -- [Bot 多样性] 出手节奏 ±10% 抖动（仅驱动步长，不动消行动画 _clearWait 的秒数对齐）。
+    local delay = self.interval
+    if self._rng then
+        delay = self.interval * (0.9 + (self._rng() or 0.5) * 0.2)
+    end
+    self._timer = self.host:AddTimerOnce(delay, function() selfRef:_step() end)
 end
 
 -- 推进游戏层状态机：lockPaused → doClear → clearing(满行消失) → 坍塌 → 出块。
@@ -278,7 +316,9 @@ function TetrisAIDriver:_planPiece(b)
     local a = b:getActive()
     if not a then return end
     if self.aiSeq == b.spawnSeq then return end  -- 本块已规划
-    local plan = TetrisAI.bestMove(b, self.quality)
+    -- [Bot 多样性] 有 seed 时传风格/抖动/私有 RNG，同盘面近优候选里抽解；无 seed 走历史确定性分支。
+    local aiOpts = self.aiSeed and { style = self.style, rng = self._rng, jitter = self.jitter } or nil
+    local plan = TetrisAI.bestMove(b, self.quality, aiOpts)
     self.aiSeq = b.spawnSeq
     if not plan then return end
     local guard = 0
@@ -410,12 +450,9 @@ function TetrisAIDriver:_step()
     -- 向真人（施法方）广播 noRotateStart/Landed，驱动其 caster 图。双人对战无 AI driver，不受影响。
     local nr = (b.rotateLockRequester ~= nil)
     if self._prevRotateLockActive ~= nil and nr ~= self._prevRotateLockActive then
-        local gs = Game:GetGameState()
-        if gs then
-            pcall(function()
-                gs:CallClientFunctionMulticast("P5_VersusEvent", nr and "noRotateStart" or "noRotateLanded", 0, 0, nil)
-            end)
-        end
+        pcall(function()
+            self:_broadcastVersus(nr and "noRotateStart" or "noRotateLanded", 0, nil)
+        end)
         print("[SK01][AIDriver] 回执 " .. (nr and "noRotateStart(被锁块spawn)" or "noRotateLanded(被锁块落地)"))
     end
     self._prevRotateLockActive = nr
@@ -446,8 +483,9 @@ function TetrisAIDriver:_flushOutgoingToHuman(b)
     -- fromKey=0：客户端过滤规则 `from ~= 0 and from == selfKey` 不会拦 AI 事件
     if outgoing > 0 then
         -- [垃圾特效] payload 带 AI 本次消行行号，客户端据此定位拖尾起点（服务端 PlayGarbageFx 已由 SpawnSide=Client 关闭）
+        -- [DualAI] 用 _broadcastVersus 按 targetKey 定向，避免分拆态串到另一个真人盘
         pcall(function()
-            gs:CallClientFunctionMulticast("P5_VersusEvent", "garbage", outgoing, 0, self._garbageRows)
+            self:_broadcastVersus("garbage", outgoing, self._garbageRows)
         end)
         self._garbageRows = nil
         -- [特效] AI 盘扔垃圾：用 AI seat 播拖尾特效（起点 AI 盘、终点真人盘）。
@@ -460,7 +498,7 @@ function TetrisAIDriver:_flushOutgoingToHuman(b)
     -- [落石] AI 消除落石块 → 上报真人（每个落石块一轮 5~9 随机列灰块）
     for _ = 1, stoneAttacks do
         pcall(function()
-            gs:CallClientFunctionMulticast("P5_VersusEvent", "rockfall", math.random(5, 9), 0, nil)
+            self:_broadcastVersus("rockfall", math.random(5, 9), nil)
         end)
     end
     if stoneAttacks > 0 then
@@ -509,6 +547,28 @@ function TetrisAIDriver:_sendFrame(gridVer, grid, act, score, over)
     gs:CallClientFunctionMulticast(AI_FRAME_RPC, targetKey, gridVer, grid, act, score, over)
 end
 
+-- [DualAI] 对战事件（垃圾/落石/技能减益/SK01 回执）定向投递：有 targetKey 时只投给对应真人，
+-- 避免分拆态两个 AI 的事件串到对方真人盘。与 _sendFrame 同构；fromKey 固定 0（AI 无 playerKey），
+-- targetKey=0（单人/单边接管）时保持旧 multicast 行为不变。
+function TetrisAIDriver:_broadcastVersus(kind, n, payload)
+    local gs = Game:GetGameState()
+    if not gs then return end
+    local targetKey = self.targetKey or 0
+    if targetKey > 0 then
+        local okUni, sent = pcall(function()
+            local pc = Game:GetPlayerControllerByPlayerKey(targetKey)
+            return pc ~= nil and gs:CallClientFunction(pc, "P5_VersusEvent", kind, n or 0, 0, payload)
+        end)
+        if okUni and sent then return end
+        if not self._vsUnicastFallbackLogged then
+            self._vsUnicastFallbackLogged = true
+            print("[P3][AIDriver] Versus 单播失败回退 multicast targetKey=" .. tostring(targetKey) ..
+                " kind=" .. tostring(kind))
+        end
+    end
+    gs:CallClientFunctionMulticast("P5_VersusEvent", kind, n or 0, 0, payload)
+end
+
 -- [技能] 消行积累能量：每消 1 行得 1 bar，满 NeedBars 换 1 power（与真人 TetrisGame:onLinesCleared 一致）
 function TetrisAIDriver:_addEnergy(cleared)
     local cfg = TetrisConfig.Skill or {}
@@ -550,7 +610,7 @@ function TetrisAIDriver:_castSkill(b, key)
     local gs = Game:GetGameState()
     local function broadcast(kind, n)
         if not gs then return end
-        pcall(function() gs:CallClientFunctionMulticast("P5_VersusEvent", kind, n or 1, 0, nil) end)
+        pcall(function() self:_broadcastVersus(kind, n or 1, nil) end)
     end
     if key == "SK01" then
         -- 敌方减益：真人下一块无法旋转

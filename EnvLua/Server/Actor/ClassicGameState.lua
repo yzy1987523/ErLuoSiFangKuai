@@ -773,6 +773,16 @@ function ClassicGameState:_dualAIActive()
     return self._dualAI and self._dualAI.active == true
 end
 
+-- [Bot 多样性] 生成每局不同的 AI 随机种子：os.time + 本地单调计数 + salt。
+-- 每次启动 AI 都 increment，保证同一场 BO3 的不同回合、以及不同场次都不同；seed 会打进 driver 日志便于复现。
+function ClassicGameState:_makeAISeed(salt)
+    self._aiSeedCounter = (self._aiSeedCounter or 0) + 1
+    local t = 0
+    pcall(function() t = os.time() or 0 end)
+    local n = math.floor(tonumber(salt) or 0) % 100000
+    return (math.floor(t) % 1000000) * 1000 + (self._aiSeedCounter % 1000) * 100 + (n % 100)
+end
+
 -- [DualAI] 三类触发统一入口：彻底解除本场两名真人的配对，之后各自独立单人人机 BO3。
 -- 跨端 table 会被沙箱 wrapper 化，key/bet 一律用字符串下发，客户端自行拆成本地 table。
 function ClassicGameState:_enterDualAISplit(reason, firstKey, firstBet)
@@ -905,8 +915,10 @@ function ClassicGameState:_spawnTakeoverDriver()
             pcall(function() self._p3Driver:Stop() end)
             self._p3Driver = nil
         end
+        local aiSeed = self:_makeAISeed(t.quitterKey)
         self._p3Driver = Driver:new(self, {
             quality = q, tag = "AI-TAKEOVER", interval = 0.1, snapshotEvery = 1,
+            aiSeed = aiSeed,
             skillKey = nil, pieceQueue = self._pieceQueue,
             seedSnapshot = snap, gravityInterval = aiFallInterval,
             initialLayout = nil,   -- 接管盘由 seed 决定；无 seed 即空盘
@@ -946,12 +958,30 @@ function ClassicGameState:_spawnDualAIDriver(targetKey)
         local Driver = require("EnvLua.Server.Tetris.TetrisAIDriver")
         local old = self._dualAIDrivers[key]
         if old then pcall(function() old:Stop() end) end
+        local aiSeed = self:_makeAISeed(key)
         self._dualAIDrivers[key] = Driver:new(self, {
             quality = q, tag = "AI-DUAL-" .. tostring(key), interval = 0.1, snapshotEvery = 1,
+            aiSeed = aiSeed,
             skillKey = skillKey, pieceQueue = self._pieceQueue, seedSnapshot = nil,
             gravityInterval = aiFallInterval, initialLayout = nil, targetKey = key,
         })
         self._dualAIDrivers[key]:Start()
+        -- [DualAI 开局兜底] 补注 driver 创建前真人已扔出的攻击（开局 3s 窗口）。
+        local pending = self._dualAIPendingAttack and self._dualAIPendingAttack[key]
+        if pending then
+            local b = self._dualAIDrivers[key].board
+            if b then
+                if (pending.garbage or 0) > 0 then pcall(function() b:addGarbage(pending.garbage) end) end
+                if (pending.noRotate or 0) > 0 then b.noRotateNext = (b.noRotateNext or 0) + pending.noRotate end
+                if pending.swap then b.swapRequested = true; b.pendingSwapNext = true end
+                if (pending.rockfall or 0) > 0 and type(b.queueRockfall) == "function" then
+                    pcall(function() b:queueRockfall(pending.rockfall) end)
+                end
+                print("[DualAI][Server/GS] 补注开局暂存攻击 key=" .. tostring(key) ..
+                    " garbage=" .. tostring(pending.garbage or 0))
+            end
+            self._dualAIPendingAttack[key] = nil
+        end
     end)
     print("[DualAI][Server/GS] 启动 Driver key=" .. tostring(key) .. " bet=" .. tostring(bet) ..
         " 难度=" .. tostring(diffKey) .. " quality=" .. tostring(q) .. " skill=" .. tostring(skillKey) ..
@@ -1162,8 +1192,10 @@ function ClassicGameState:StartAI()
         -- [AI 下落速度] 单人打 AI 时两块盘分开配置：真人盘 FallInterval（0.8/0.3/0.1），
         -- AI 盘 AIFallInterval（0.8/0.22/0.05 秒每格）。快档步长直接取该间隔。
         local aiFallInterval = (TetrisConfig.GetAIFallInterval and TetrisConfig.GetAIFallInterval(self._aiLevelKey)) or nil
+        local aiSeed = self:_makeAISeed(0)
         self._p3Driver = Driver:new(self, {
             quality = self._aiQuality or 0.8,
+            aiSeed = aiSeed,
             skillKey = self._aiSkillKey,          -- AI 用与玩家相同的技能
             tag = "AI-P3", interval = 0.1, snapshotEvery = 1,
             pieceQueue = self._pieceQueue,        -- [PieceQueue] 与真人同源序列；nil 时 AI 回退本地随机
@@ -2277,27 +2309,62 @@ function ClassicGameState:P5_VersusEvent(kind, n, fromKey, payload)
     if type(kind) ~= "string" then return end
     local cnt = tonumber(n) or 0
     local from = tonumber(fromKey) or 0
-    local ok, err = pcall(function()
-        self:CallClientFunctionMulticast("P5_VersusEvent", kind, cnt, from, payload)
-    end)
-    if not ok then
-        print("[Versus][Server/GS] 中转失败: " .. tostring(err))
-        return
+    local inDual = self:_dualAIActive()
+    -- [DualAI] 分拆态两个真人已无交集：真人源(from>0)的事件绝不能再 multicast 给对方真人盘，
+    -- 否则 A 扔的垃圾会落到 B 的真人盘（串盘）。真人→自己 AI 盘的注入走下面桥接。
+    -- 非分拆态（正常 PVP / 单人 / 单边接管）保持原中转逻辑不变。
+    if not (inDual and from > 0) then
+        local ok, err = pcall(function()
+            self:CallClientFunctionMulticast("P5_VersusEvent", kind, cnt, from, payload)
+        end)
+        if not ok then
+            print("[Versus][Server/GS] 中转失败: " .. tostring(err))
+            return
+        end
     end
     print("[Versus][Server/GS] 中转 kind=" .. tostring(kind) .. " n=" .. tostring(cnt) ..
-        " fromKey=" .. tostring(from))
+        " fromKey=" .. tostring(from) .. " dual=" .. tostring(inDual))
 
-    -- [单人 AI 桥接] 真人扔出的垃圾/减益：客户端 multicast 会被自己过滤，AI 盘在服务端必须这里直接落地。
-    -- 只有单人（有 AI driver）才处理；双人有真人接收方，交由客户端 ApplyVersusEffect。
-    local drv = self._p3Driver
-    if not drv or not drv.running or not drv.board then return end
+    -- [单人/DualAI AI 桥接] 真人扔出的垃圾/减益：客户端 multicast 会被自己过滤，AI 盘在服务端必须这里直接落地。
+    -- 单边接管/单人用 _p3Driver；分拆态用 _dualAIDrivers[施法真人 key]（每个真人只打自己那条 AI）。
+    local drv
+    if inDual then
+        if from > 0 then drv = self._dualAIDrivers and self._dualAIDrivers[from] end
+    else
+        drv = self._p3Driver
+    end
+    if not drv or not drv.running or not drv.board then
+        -- [DualAI 开局兜底] driver 在 ready 后延 3s 才创建，这期间真人的攻击不能丢：
+        -- 暂存到 _dualAIPendingAttack[施法key]，_spawnDualAIDriver 建盘后一次性补注。
+        if inDual and from > 0 and cnt > 0 and
+            (kind == "garbage" or kind == "rockfall" or kind == "noRotate" or kind == "swap") then
+            self._dualAIPendingAttack = self._dualAIPendingAttack or {}
+            local p = self._dualAIPendingAttack[from] or {}
+            if kind == "garbage" then
+                p.garbage = (p.garbage or 0) + cnt
+            elseif kind == "rockfall" then
+                p.rockfall = (p.rockfall or 0) + cnt
+            elseif kind == "noRotate" then
+                p.noRotate = (p.noRotate or 0) + cnt
+            elseif kind == "swap" then
+                p.swap = true
+            end
+            self._dualAIPendingAttack[from] = p
+            print("[Versus][Server/GS] DualAI driver 未就绪，暂存攻击 kind=" .. tostring(kind) ..
+                " from=" .. tostring(from) .. " cnt=" .. tostring(cnt))
+        end
+        return
+    end
     if kind == "garbage" and cnt > 0 then
         pcall(function() drv.board:addGarbage(cnt) end)
-        -- [特效] 真人盘扔垃圾：用真人 seat 播拖尾特效（起点真人盘、终点 AI 盘）
+        -- [特效] 真人盘扔垃圾：按施法 key 反查几何 seat 播拖尾（起点真人盘、终点 AI 盘），
+        -- 分拆态两名真人seat 可能互换，不能写死 _humanSeat。
         if type(self.PlayGarbageFx) == "function" then
-            pcall(function() self:PlayGarbageFx(self._humanSeat or 0, nil) end)
+            local fxSeat = self:_seatOfKey(from)
+            pcall(function() self:PlayGarbageFx(fxSeat, nil) end)
         end
-        print("[Versus][Server/GS] 单人桥接：真人→AI 注入垃圾 +" .. tostring(cnt) .. " 行")
+        print("[Versus][Server/GS] AI桥接：真人→AI 注入垃圾 +" .. tostring(cnt) ..
+            " 行 dual=" .. tostring(inDual) .. " from=" .. tostring(from))
     elseif kind == "noRotate" then
         pcall(function()
             drv.board.noRotateNext = (drv.board.noRotateNext or 0) + cnt
@@ -2357,6 +2424,19 @@ function ClassicGameState:P12_StartScreenClicked(playerKey)
     -- [AI接管] 新的一局开始：清掉上一局的结算/就绪标志，供退出时按正确阶段决定 AI 启动时机
     self._sessionSettled = false
     self._allReadyBroadcast = false
+    -- [DualAI 跨场修复] 点开始=新一场边界：上一场 BO3 因一方未结算/退出而残留的 _dualAI 必须在这里兜底清掉，
+    -- 否则 BroadcastModeInfo 持续判单人、客户端 IsVersusMode() 恒 false → 第二次点开始再也进不了 PVP，
+    -- 也就无从再次触发分拆。正常分拆流程在 _onSettleExit/allDone 已清，这里只兜底"该清未清"的残留。
+    if self:_dualAIActive() then
+        for _, drv in pairs(self._dualAIDrivers or {}) do pcall(function() drv:Stop() end) end
+        self._dualAIDrivers = {}
+        self._dualAIPendingAttack = nil
+        self._dualAI = nil
+        self._dualAIBetFirstKey, self._dualAISkillFirstKey = nil, nil
+        if self._dualAIBetTimer then pcall(function() self:RemoveTimer(self._dualAIBetTimer) end); self._dualAIBetTimer = nil end
+        if self._dualAISkillTimer then pcall(function() self:RemoveTimer(self._dualAISkillTimer) end); self._dualAISkillTimer = nil end
+        print("[DualAI][Server/GS] 点开始兜底清理残留分拆态，恢复可再次分拆 key=" .. tostring(key))
+    end
     local playerCount = 0
     pcall(function()
         local ps = Game:GetAllPlayerStates()
