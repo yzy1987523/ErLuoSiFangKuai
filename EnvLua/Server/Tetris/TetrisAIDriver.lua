@@ -9,6 +9,9 @@ local TetrisConfig = require("EnvLua.Common.Tetris.TetrisConfig")
 local TetrisAIDriver = {}
 TetrisAIDriver.__index = TetrisAIDriver
 
+-- 客户端 ClassicGameState 的同名方法接收，帧格式见 TetrisSnapshot.FromFrame。
+local AI_FRAME_RPC = "P3_OnAIFrame"
+
 -- 难度档位：按 quality 阈值划分（与 GameState 背景键 <=0.6/<=0.9 一致）；
 -- 现在只用于技能释放等待回合数。下落速度：真人盘走 FallInterval（0.8/0.3/0.1），
 -- AI 盘走 AIFallInterval（0.8/0.22/0.05 秒每格）。
@@ -58,9 +61,7 @@ function TetrisAIDriver:new(host, opts)
     -- [快照节流] 以「累计步长时间」为时钟：相同画面不重复发；最快 0.1s 一条；
     -- 首份/over/带消行行号立即发；静止每 1s 补发一次，保证客户端 Battle 就绪后能拿到画面。
     o._snapElapsed = 0
-    o._snapLastSig = nil
-    o._snapLastAt = nil
-    o._snapLastOver = false
+    o._frameSender = Snapshot.NewFrameSender(0.1)
     o.board = nil
     o.running = false
     o.stepCount = 0
@@ -109,9 +110,7 @@ function TetrisAIDriver:Start()
     self.running = true
     self.stepCount = 0
     self._snapElapsed = 0
-    self._snapLastSig = nil
-    self._snapLastAt = nil
-    self._snapLastOver = false
+    self._frameSender = Snapshot.NewFrameSender(0.1)
     self._prevRotateLockActive = nil   -- [SK01] 重开时重置锁定边沿基准
     print("[P3][AIDriver] Start quality=" .. tostring(self.quality) .. " tag=" .. tostring(self.tag) ..
         " pieceQueue=" .. tostring(self.pieceQueue and #self.pieceQueue or 0))
@@ -155,7 +154,7 @@ function TetrisAIDriver:_advanceClear(b)
         if not ok then print("[ClearDbg][AI][ERR] doClear 报错: " .. tostring(err)) end
         if cleared > 0 then self:_addEnergy(cleared) end  -- [技能] 消行积累能量（与真人规则一致）
         -- [特效] 对方/AI 盘消行：取被消行号，经 host(GameState) 在 seat1 播粒子特效（SceneEffectAPI ServerOnly），
-        -- 并暂存行号随快照下发，让客户端 oppRenderer 也能画 3D 消行框。
+        -- 并暂存行号，让本步的快照立即发出（不受 0.1s 节流）。
         if cleared > 0 then
             local rows = b:consumeClearedRows()
             self._fxRows = (rows and #rows > 0) and rows or nil
@@ -472,42 +471,42 @@ end
 -- [节流规则] 画面没变就不发；两次发送至少间隔 0.1s（累计步长口径）；
 -- 首份、over（客户端靠它结算）、带消行行号、Stop 终局补发立即走；静止期间每 1s 补发一次。
 -- 跳过中间帧不影响表现：客户端渲染器按收到的状态重绘，终局帧由 over/Stop 兜底。
+-- 规则与帧格式由 TetrisSnapshot 的 FrameSender 统一实现：下落过程中的帧只有活动块+分数，盘面变化时才带 grid。
 function TetrisAIDriver:_broadcastSnapshot(forceSend)
-    local snap = Snapshot.Capture(self.board, { tag = self.tag })
-    local sig = Snapshot.Signature(snap)
     local now = self._snapElapsed or 0
-    local lastAt = self._snapLastAt
-    local elapsedSince = lastAt and (now - lastAt) or math.huge
-    local hasFxRows = self._fxRows ~= nil
-
-    local mustSend = forceSend or self._snapLastSig == nil or snap.over or hasFxRows
-    if not mustSend then
-        if sig == self._snapLastSig then
-            -- 画面没变：静止满 1s 补发，防止客户端 Battle 尚未就绪时丢掉这一份
-            if elapsedSince < 1.0 then return end
-        elseif elapsedSince < 0.1 then
-            -- 画面变了但距上次不足 0.1s：本帧跳过，下一次 tick 再发最新画面
-            return
-        end
-    end
-
-    -- [特效] 随快照下发一次性消行框行号（客户端 oppRenderer 据此画 3D 框），发后清空避免重复
-    if hasFxRows then
-        snap.clearedRows = self._fxRows
-        self._fxRows = nil
-    end
-    -- 通过 GameState 广播：方法名 P3_OnAISnapshot 需在客户端 ClassicGameState 定义
+    local f = self._frameSender:Next(self.board, now, forceSend or self._fxRows ~= nil)
+    if not f then return end
+    -- 消行行号只用来触发立即发送（客户端已不画对手盘 3D 消行框，不再随帧下发），发后清空避免重复
+    self._fxRows = nil
     local ok, err = pcall(function()
-        local gs = Game:GetGameState()
-        if gs then gs:CallClientFunctionMulticast("P3_OnAISnapshot", snap, self.targetKey or 0) end
+        self:_sendFrame(f.gridVer, f.withGrid and f.grid or "", f.act, f.score, f.over)
     end)
     if not ok then
         print("[P3][AIDriver] 广播快照失败: " .. tostring(err))
         return
     end
-    self._snapLastSig = sig
-    self._snapLastAt = now
-    self._snapLastOver = snap.over and true or false
+    self._frameSender:Commit(f, now)
+end
+
+-- [DualAI] 有 targetKey 时单播给该真人，另一位玩家不再白收一份；
+-- 拿不到 PC 或单播没发出时回退 multicast（客户端仍按 targetKey 过滤，与旧行为一致）。
+function TetrisAIDriver:_sendFrame(gridVer, grid, act, score, over)
+    local gs = Game:GetGameState()
+    if not gs then return end
+    local targetKey = self.targetKey or 0
+    if targetKey > 0 then
+        local okUni, sent = pcall(function()
+            local pc = Game:GetPlayerControllerByPlayerKey(targetKey)
+            return pc ~= nil and gs:CallClientFunction(pc, AI_FRAME_RPC, targetKey, gridVer, grid, act, score, over)
+        end)
+        if okUni and sent then return end
+        if not self._unicastFallbackLogged then
+            self._unicastFallbackLogged = true
+            print("[P3][AIDriver] 单播失败，回退 multicast targetKey=" .. tostring(targetKey) ..
+                " ok=" .. tostring(okUni) .. " sent=" .. tostring(sent))
+        end
+    end
+    gs:CallClientFunctionMulticast(AI_FRAME_RPC, targetKey, gridVer, grid, act, score, over)
 end
 
 -- [技能] 消行积累能量：每消 1 行得 1 bar，满 NeedBars 换 1 power（与真人 TetrisGame:onLinesCleared 一致）

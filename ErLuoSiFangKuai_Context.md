@@ -410,3 +410,11 @@ EnvLua/Server/ErLuoSiFangKuai/   # 玩法代码放这里（可写区）
 - **待实跑**：双人开局看 `[P7][Battle][Seat] 坐标判据生效 ... → 我方 seatX` + 紧随的「双人模式：跳过权威 key 校正」，且不再出现「坐标判据与权威 key 冲突」；两人各自控制面前盘、不再互换。单人三档若坐标判错仍应出现冲突校正。Lua 块配对 delta=(1,1)（新增一对 if/end），本机无 Lua 解释器，未真机验证。
 - **遗留**：服务端 `PlayGarbageFx(self._humanSeat or 0, ...)`（`ClassicGameState.lua:1822`）等仍写死 `_humanSeat`（单人假设）；若双人技能垃圾特效落盘错需另修。
 
+### 对手盘网络流量优化落地（2026-12-11，已落地待实跑）
+- **来源**：`C:\Users\Administrator\Documents\WXWork\...\2026-12\EnvLua`（甲方优化版）与同目录《俄罗斯方块对手盘网络流量优化总结.md》。当前工程优化前版本与该参考逐文件 diff，差异**恰好等于总结所述改动**、无工程独有后续修改，故按原编码（BOM/CRLF）整文件套用优化后版本，Content 未改。
+- **改动文件（5 个）**：`Common/Tetris/TetrisSnapshot.lua`（新增共享 `FrameSender`/`FromFrame`/`PackActive`/`EncodeResume`+`TetrisConfig` require，删除 `Signature`）；`Server/Tetris/TetrisAIDriver.lua`（`P3_OnAIFrame` 紧凑帧 + DualAI 单播回退 multicast）；`Client/Tetris/TetrisClientBattle.lua`（双人上报改 `P5_ReportFrame`，带 resume）；两端 `Actor/ClassicGameState.lua`（服务端白名单/中转单播 `P5_OpponentFrame`，客户端按发送方缓存解码）。
+- **RPC 改名（新旧不兼容，服务端+客户端必须同发）**：`P3_OnAISnapshot`→`P3_OnAIFrame`、`P5_ReportSnapshot`→`P5_ReportFrame`、`P5_OpponentSnapshot`→`P5_OpponentFrame`；帧参数 `(senderKey/targetKey, gridVer, grid, act, score, over[, resume])`，`grid=""` 沿用缓存，版本不符跳过等关键帧（3s），静止 1s 心跳。已 grep 确认旧 RPC/旧字段零残留、三条新 RPC 收发对齐、`TetrisConfig.Board.Rows/Cols` 与 `Game:GetPlayerControllerByPlayerKey/GetAllPlayerControllers` 声明存在。
+- **验证状态**：去 BOM/换行后 5 文件与参考哈希全 MATCH；Lua 块配对 5 文件 depth=0；本机无 Lua 解释器，未实跑。改动前文件备份在 `%TEMP%\wow_net_opt_backup_20261211`。
+- **待实跑重点**：单播是否真机可用（服务端原注释称未验证），若出现 `[P3][AIDriver] 单播失败，回退 multicast` 或 `[P5][Server/GS] 对手盘帧未能单播，回退 multicast` 则功能正常但流量翻倍；DualAI 核对目标客户端有 `[P3][Client/GS] AI帧#=` 另一个没有；双人对手盘盘面/续盘（对方退出 AI 接管）逐帧校验；旧客户端只收不到新帧不会画错。
+- **上线步骤**：改动仅在本地工作区，需 VS Code 插件上传或 `wow-sync.ps1 -Action push`（管理员运行，活动工程 ID 见脚本）后重启对局验证；再拉脚本前务必先上传，否则本地改动被覆盖。
+

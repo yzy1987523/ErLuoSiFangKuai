@@ -62,10 +62,10 @@ function TetrisClientBattle:new(host)
     o._authAckLines = nil
     o._authMismatch = 0
     o._authTopOutReported = false
-    -- [快照去重] 双人定期上报：画面没变不发，静止 1s 补发，首份/over 立即发。
-    o._reportSnapSig = nil
+    -- [快照去重] 双人定期上报：画面没变不发，静止 1s 补发，首份/over 立即发（规则见 TetrisSnapshot 的 FrameSender）。
     o._reportSnapElapsed = 0
-    o._reportSnapSentAt = nil
+    o._reportSender = nil   -- 进入双人上报时创建
+    o._reportResume = nil   -- 上次发出的续盘信息串
     return o
 end
 
@@ -569,33 +569,13 @@ function TetrisClientBattle:_setupMode(realCount)
         -- [去重] 与 AI 盘同规则：画面没变就不发（0.3s 定时已满足 0.1s 最小间隔），
         -- 首份、over 立即发；静止每 1s 补发一次，防止对手 Battle 尚未就绪时丢掉一份。
         local battleRef = self
-        battleRef._reportSnapSig = nil
         battleRef._reportSnapElapsed = 0
-        battleRef._reportSnapSentAt = nil
+        battleRef._reportSender = Snapshot.NewFrameSender(0)
+        battleRef._reportResume = nil
         local function reportSnapshot()
             -- [AI接管] 对方已由 AI 接管：停止真人快照上报（服务端不再中转，避免与 AI 快照竞争）
             if not battleRef.running or not battleRef.localGame or battleRef._opponentIsAI then return end
-            local snap = Snapshot.Capture(battleRef.localGame.board, { tag = "versus", senderKey = battleRef.selfKey })
-            local sig = Snapshot.Signature(snap)
-            battleRef._reportSnapElapsed = (battleRef._reportSnapElapsed or 0) + 0.3
-            local elapsedSince = battleRef._reportSnapSentAt and
-                (battleRef._reportSnapElapsed - battleRef._reportSnapSentAt) or math.huge
-            local mustSend = battleRef._reportSnapSig == nil or snap.over
-            if not mustSend and sig == battleRef._reportSnapSig and elapsedSince < 1.0 then
-                -- 同一画面且未到 1s 心跳点：跳过本次上报
-                battleRef.host:AddTimerOnce(0.3, reportSnapshot)
-                return
-            end
-            local ok, err = pcall(function()
-                local gs = Game:GetGameState()
-                if gs then gs:CallServerFunction("P5_ReportSnapshot", snap) end
-            end)
-            if ok then
-                battleRef._reportSnapSig = sig
-                battleRef._reportSnapSentAt = battleRef._reportSnapElapsed
-            else
-                print("[P5][Client] 快照上报失败: " .. tostring(err))
-            end
+            battleRef:_reportVersusFrame()
             battleRef.host:AddTimerOnce(0.3, reportSnapshot)
         end
         self.host:AddTimerOnce(0.3, reportSnapshot)
@@ -609,6 +589,31 @@ function TetrisClientBattle:_setupMode(realCount)
             end
         end)
     end
+end
+
+-- [P5-5b] 上报一帧本地盘给服务端中转（帧格式见 TetrisSnapshot.FromFrame，带 senderKey）。
+-- 续盘信息只在变化或带盘面时携带，服务端用它给 AI 接管续盘留底；对手收到的中转帧不含这部分。
+function TetrisClientBattle:_reportVersusFrame()
+    local board = self.localGame.board
+    self._reportSnapElapsed = (self._reportSnapElapsed or 0) + 0.3
+    local now = self._reportSnapElapsed
+    local f = self._reportSender:Next(board, now, false)
+    if not f then return end   -- 同一画面且未到 1s 心跳点：跳过本次上报
+    local resume = Snapshot.EncodeResume(board)
+    local withResume = f.withGrid or resume ~= self._reportResume
+    local ok, err = pcall(function()
+        local gs = Game:GetGameState()
+        if gs then
+            gs:CallServerFunction("P5_ReportFrame", self.selfKey, f.gridVer, f.withGrid and f.grid or "",
+                f.act, f.score, f.over, withResume and resume or "")
+        end
+    end)
+    if not ok then
+        print("[P5][Client] 快照上报失败: " .. tostring(err))
+        return
+    end
+    self._reportSender:Commit(f, now)
+    if withResume then self._reportResume = resume end
 end
 
 -- [P7 控制权] 按本地 pawn 与两个盘面中心的水平距离判定「我方盘」。
@@ -878,7 +883,7 @@ function TetrisClientBattle:OnAITakeover(quitterKey, seat, gen)
         " running=" .. tostring(self.running))
 end
 
--- 对手盘：由 GameState 的 P3_OnAISnapshot 调用，把快照画到右侧盘面。
+-- 对手盘：由 GameState 的 P3_OnAIFrame / P5_OpponentFrame 把帧还原成快照后调用，画到右侧盘面。
 function TetrisClientBattle:OnOpponentSnapshot(snap)
     if not self.running or not self.oppRenderer then return end
     -- [AI接管] 过滤退出方迟到真人快照（senderKey==quitterKey），避免与 AI 快照打架造成盘面回跳

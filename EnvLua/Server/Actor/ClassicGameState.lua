@@ -4,6 +4,7 @@ local ClassicGameState = {}
 
 local WoWClassicGameState = require("EnvLua.Core.WoWClassicGameState")
 local TetrisConfig = require("EnvLua.Common.Tetris.TetrisConfig")
+local Snapshot = require("EnvLua.Common.Tetris.TetrisSnapshot")
 -- [PieceQueue] 服务端统一方块序号队列（1000 长，双端/AI 各自独立游标消费）
 local okPQ, TetrisPieceQueue = pcall(require, "EnvLua.Common.Tetris.TetrisPieceQueue")
 if not okPQ then TetrisPieceQueue = nil end
@@ -687,7 +688,7 @@ function ClassicGameState:OnReceiveBeginPlay()
         self:RegisterServerFunction("P5_ReportResult")       -- [P5] 结算上报
         self:RegisterServerFunction("P5_RequestLeaderboard") -- [P5] 排行榜请求
         self:RegisterServerFunction("P5_RequestAI")          -- [P5-5b] 单人请求启动 AI
-        self:RegisterServerFunction("P5_ReportSnapshot")     -- [P5-5b] 双人快照中转
+        self:RegisterServerFunction("P5_ReportFrame")        -- [P5-5b] 双人对手盘帧中转
         self:RegisterServerFunction("P7_HideMasks")          -- [P7] 选完技能后隐藏 Mask 场景对象（ServerOnly）
         self:RegisterServerFunction("P7_RequestPlayerInfo")  -- [P7] 请求玩家名字+头像序号（服务端分配）
         self:RegisterServerFunction("P7_RequestBoardTransform") -- [P7] 请求盘面基底（出生点几何，ServerOnly 计算）
@@ -1819,6 +1820,7 @@ function ClassicGameState:P5_ReportResult(win, playerKey, final)
             -- 整场结束：清接管态/快照缓存，刷新模式为单人（客户端下次点开始走 AI 难度面板）
             self._takeover = nil
             self._lastSnapByKey = nil
+            self._reportFrameCache = nil
             self:BroadcastModeInfo(true)
             print("[AITakeover][Server/GS] 整场结算完成，接管态已清，模式刷新为单人")
         else
@@ -2210,9 +2212,9 @@ function ClassicGameState:P5_RequestAI(quality, skillKey, difficultyKey)
     pcall(function() SkinApplyServer.Apply(self) end)
 end
 
--- ===== P5-5b：双人快照中转（广播给所有客户端；客户端按 senderKey 过滤自己）=====
-function ClassicGameState:P5_ReportSnapshot(snap)
-    if type(snap) ~= "table" then return end
+-- ===== P5-5b：双人对手盘帧中转（帧格式见 TetrisSnapshot.FromFrame；只转给发送者以外的玩家）=====
+-- resume 是续盘信息串（变化时/带盘面时才有，否则为 ""），只用于服务端留底，不转发。
+function ClassicGameState:P5_ReportFrame(senderKey, gridVer, grid, act, score, over, resume)
     if self:_dualAIActive() then
         print("[DualAI][Server/GS] 分拆态忽略真人快照中转，双方对手盘只认各自 AI")
         return
@@ -2220,17 +2222,50 @@ function ClassicGameState:P5_ReportSnapshot(snap)
     -- [单人初始盘面] 只有双人客户端会上报这份快照：收到即确认本局是 PVP，
     -- 清掉可能残留的单人难度 key，保证权威影子盘按空盘重建、绝不预填测试盘面。
     self._aiLevelKey = nil
-    -- [AI接管] 留底：按 senderKey 缓存最后一帧快照，接管时据此续盘。
+    -- [AI接管] 留底：按 senderKey 还原最后一帧完整快照（含续盘用的预览队列/hold），接管时据此续盘。
     -- 接管生效后不再覆盖（避免退出方迟到帧污染接管盘）。
-    local senderKey = tonumber(snap.senderKey) or 0
-    if senderKey > 0 and not self:_takeoverActive() then
-        self._lastSnapByKey = self._lastSnapByKey or {}
-        self._lastSnapByKey[senderKey] = snap
+    local key = tonumber(senderKey) or 0
+    if key > 0 and not self:_takeoverActive() then
+        self._reportFrameCache = self._reportFrameCache or {}
+        local cache = self._reportFrameCache[key] or {}
+        self._reportFrameCache[key] = cache
+        if type(resume) == "string" and resume ~= "" then cache.resume = resume end
+        local okDec, snap = pcall(Snapshot.FromFrame, cache, gridVer, grid, act, score, over)
+        if okDec and snap then
+            Snapshot.ApplyResume(snap, cache.resume)
+            snap.senderKey = key
+            self._lastSnapByKey = self._lastSnapByKey or {}
+            self._lastSnapByKey[key] = snap
+        end
     end
     local okSend, err = pcall(function()
-        self:CallClientFunctionMulticast("P5_OpponentSnapshot", snap)
+        self:_relayOpponentFrame(key, gridVer, grid, act, score, over)
     end)
     if not okSend then print("[P5][Server/GS] 快照中转失败: " .. tostring(err)) end
+end
+
+-- [流量] 逐个单播给发送者以外的玩家，发送者不再收到自己的回流；
+-- 一份都没发出去（PC 列表拿不到/单播不可用/对手已离开）时回退 multicast，客户端仍按 senderKey 过滤自己。
+function ClassicGameState:_relayOpponentFrame(senderKey, gridVer, grid, act, score, over)
+    local okUni, sent = pcall(function()
+        local n = 0
+        local pcs = Game:GetAllPlayerControllers()
+        for i = 0, pcs:Num() - 1 do
+            local pc = pcs:Get(i)
+            if pc and pc:GetPlayerKey() ~= senderKey
+                and self:CallClientFunction(pc, "P5_OpponentFrame", senderKey, gridVer, grid, act, score, over) then
+                n = n + 1
+            end
+        end
+        return n
+    end)
+    if okUni and sent > 0 then return end
+    if not self._relayFallbackLogged then
+        self._relayFallbackLogged = true
+        print("[P5][Server/GS] 对手盘帧未能单播，回退 multicast sender=" .. tostring(senderKey) ..
+            (okUni and " sent=0" or (" err=" .. tostring(sent))))
+    end
+    self:CallClientFunctionMulticast("P5_OpponentFrame", senderKey, gridVer, grid, act, score, over)
 end
 
 -- ===== 对战事件中转：技能减益/垃圾行/落石 C→S→C 广播 =====

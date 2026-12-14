@@ -55,16 +55,37 @@ function ClassicGameState:P10_AchievementUnlocked(key, id, itemId)
     pcall(Client.Current.OnAchievementUnlocked, Client.Current, id, itemId)
 end
 
--- ===== P5-5b：双人对手快照（服务端中转广播；过滤自己）=====
-function ClassicGameState:P5_OpponentSnapshot(snap)
+-- ===== P5-5b：双人对手盘帧（服务端只转给对手；回退 multicast 时按 senderKey 过滤自己）=====
+-- 帧格式见 TetrisSnapshot.FromFrame：grid="" 的帧沿用本端按发送方缓存的同版本盘面。
+function ClassicGameState:P5_OpponentFrame(senderKey, gridVer, grid, act, score, over)
+    local sk = tonumber(senderKey) or 0
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
-    if not okBT or not Battle.Current then return end
-    -- 过滤自己发出的快照（multicast 会广播回发送者）
-    local selfKey = Battle.Current.selfKey or 0
-    if type(snap) == "table" and snap.senderKey and snap.senderKey ~= 0 and snap.senderKey == selfKey then
+    local battle = okBT and Battle.Current or nil
+    local selfKey = (battle and tonumber(battle.selfKey)) or 0
+    if selfKey == 0 then
+        local okC, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
+        selfKey = (okC and Client.Current and tonumber(Client.Current.selfKey)) or 0
+    end
+    if sk ~= 0 and sk == selfKey then return end
+    -- 先解码再看 Battle：Battle 未就绪时也要把盘面记进缓存，后续不带盘面的帧才接得上
+    local okSnap, Snapshot = pcall(require, "EnvLua.Common.Tetris.TetrisSnapshot")
+    if not okSnap then return end
+    self._oppFrameCache = self._oppFrameCache or {}
+    local cache = self._oppFrameCache[sk] or {}
+    self._oppFrameCache[sk] = cache
+    local okDec, snap = pcall(Snapshot.FromFrame, cache, gridVer, grid, act, score, over)
+    if not okDec or not snap then
+        if cache.missVer ~= gridVer then
+            cache.missVer = gridVer
+            print("[P5][Client/GS] 对手盘帧无法还原 sender=" .. tostring(sk) .. " gridVer=" .. tostring(gridVer) ..
+                (okDec and "（缺盘面，等下一关键帧）" or (" err=" .. tostring(snap))))
+        end
         return
     end
-    pcall(Battle.Current.OnOpponentSnapshot, Battle.Current, snap)
+    if not battle then return end
+    snap.tag = "versus"
+    snap.senderKey = sk
+    pcall(battle.OnOpponentSnapshot, battle, snap)
 end
 
 -- ===== [结算同步] 服务端权威顶出广播：对手据此结束，不依赖 0.3s over 快照 =====
@@ -277,43 +298,48 @@ function ClassicGameState:P5_LeaderboardData(list, beanList)
     end
 end
 
--- ===== P3 验证：接收服务端 AI 快照，Apply 到本地镜像 Board 并观察连续演进 =====
-function ClassicGameState:P3_OnAISnapshot(snap, targetKey)
-    -- [DualAI] 快照带 targetKey 时只推给对应真人，避免 A 的 AI 画到 B 的对手盘。
+-- ===== P3：接收服务端 AI 对手盘帧，还原成快照后交给 Battle 画右侧对手盘 =====
+-- 帧格式见 TetrisSnapshot.FromFrame：grid="" 的帧沿用本端缓存的同版本盘面。
+function ClassicGameState:P3_OnAIFrame(targetKey, gridVer, grid, act, score, over)
+    -- [DualAI] 服务端优先单播；回退 multicast 时只处理发给自己的帧，避免 A 的 AI 画到 B 的对手盘。
     local tk = tonumber(targetKey) or 0
     if tk > 0 then
         local okCl, Client = pcall(require, "EnvLua.Client.Tetris.TetrisClient")
         local myKey = (okCl and Client.Current and tonumber(Client.Current.selfKey)) or 0
         if tk ~= myKey then return end
     end
+    -- 先解码再做 Battle 过滤：Battle 未就绪/双人过滤期间也要把盘面记进缓存，后续不带盘面的帧才接得上。
+    local okSnap, Snapshot = pcall(require, "EnvLua.Common.Tetris.TetrisSnapshot")
+    if not okSnap then return end
+    self._aiFrameCache = self._aiFrameCache or {}
+    local cache = self._aiFrameCache
+    local okDec, snap = pcall(Snapshot.FromFrame, cache, gridVer, grid, act, score, over)
+    if not okDec or not snap then
+        if cache.missVer ~= gridVer then
+            cache.missVer = gridVer
+            print("[P3][Client/GS] AI帧无法还原 gridVer=" .. tostring(gridVer) ..
+                (okDec and "（缺盘面，等下一关键帧）" or (" err=" .. tostring(snap))))
+        end
+        return
+    end
+    snap.tag = "AI"
     -- [P5-5b] 双人模式忽略 AI 快照（服务端可能误启 AI，双人对手盘只认真人快照）
     -- [AI接管] 例外：对局中对方退出后由 AI 接管，虽仍 isVersus=true，但对手盘须改收 AI 快照。
-    local okV, BattleV = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
-    if okV and BattleV.Current and BattleV.Current.isVersus
-        and not BattleV.Current._opponentIsAI then return end
-
-    self._p3mirror = self._p3mirror or nil
-    local okInit, Board = pcall(require, "EnvLua.Common.Tetris.TetrisBoard")
-    if okInit and not self._p3mirror then self._p3mirror = Board:new() end
-    local okApply = false
-    local okSnap, Snapshot = pcall(require, "EnvLua.Common.Tetris.TetrisSnapshot")
-    if okSnap then
-        okApply = pcall(Snapshot.ApplyToBoard, snap, self._p3mirror)
-    end
-    -- [P4] 转发快照给 Battle 驱动，画右侧对手盘
     local okBT, Battle = pcall(require, "EnvLua.Client.Tetris.TetrisClientBattle")
+    if okBT and Battle.Current and Battle.Current.isVersus
+        and not Battle.Current._opponentIsAI then return end
+    -- [P4] 转发快照给 Battle 驱动，画右侧对手盘
     if okBT and Battle.Current then
         pcall(Battle.Current.OnOpponentSnapshot, Battle.Current, snap)
     end
     self._p3recv = (self._p3recv or 0) + 1
-    -- 限频打印：每 5 帧一次，便于看 score/lines 是否随 AI 演进变化
-    if self._p3recv % 5 == 0 and self._p3mirror then
-        print("[P3][Client/GS] AI快照#=" .. tostring(self._p3recv) ..
-            " Apply=" .. tostring(okApply) ..
-            " score=" .. tostring(self._p3mirror.score) ..
-            " lines=" .. tostring(self._p3mirror.lines) ..
-            " active=" .. tostring(self._p3mirror.active and self._p3mirror.active.type or "nil") ..
-            " over=" .. tostring(self._p3mirror.isGameOver))
+    -- 限频打印：每 5 帧一次，便于看 score/active 是否随 AI 演进变化
+    if self._p3recv % 5 == 0 then
+        print("[P3][Client/GS] AI帧#=" .. tostring(self._p3recv) ..
+            " gridVer=" .. tostring(gridVer) .. " 带盘面=" .. tostring(grid ~= "") ..
+            " score=" .. tostring(snap.score) ..
+            " active=" .. tostring(snap.active and snap.active.type or "nil") ..
+            " over=" .. tostring(snap.over))
     end
 end
 
